@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software" data-radius="soft" data-buttons="arrow" data-motion>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <title>KeyBoom · Windows 桌面打字特效</title>
+  <meta name="description" content="在熟悉的输入框里打字，雷电和剑气跟着节奏出现在 Windows 桌面。观看雷霆熔金和次元剑气两套实机演示，了解全局触发与隐私设置。">
+  <meta name="theme-color" content="#0c0e12">
+  <meta property="og:title" content="KeyBoom · 让每次落键，都有回响。">
+  <meta property="og:description" content="为 Windows 桌面带来跟随打字节奏的雷电和剑气。">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="assets/share.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <link rel="icon" href="assets/favicon.ico">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/icon.png">
+  <link rel="stylesheet" href="assets/site.css">
+  <link rel="stylesheet" href="assets/motion/motion.css">
+  <script>
+    if (/^https?:$/.test(location.protocol)) {
+      document.documentElement.classList.add("m-enter");
+      setTimeout(() => document.documentElement.classList.add("m-enter-done"), 700);
+      for (const src of ["motion/motion.js", "moments/moments.js"]) {
+        const script = document.createElement("script");
+        script.type = "module";
+        script.src = "assets/" + src;
+        document.head.append(script);
+      }
+    }
+  </script>
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+<header class="nav">
+  <a class="skip" href="#top">跳到正文</a>
+  <div class="wrap nav__bar">
+    <a class="nav__logo" href="#top" aria-label="KeyBoom 首页"><img src="assets/keyboom.svg" alt="KeyBoom" width="191" height="33"></a>
+    <nav class="nav__links" aria-label="主导航">
+      <a class="nav__link" href="#effects">特效演示</a>
+      <a class="nav__link" href="#guide">使用指南</a>
+      <a class="nav__link" href="#privacy">输入隐私</a>
+    </nav>
+    <a class="nav__cta" data-project href="#guide">查看面板<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></svg></a>
+  </div>
+</header>
+<main id="top">
+  <section class="hero hero--collage" data-enter aria-labelledby="hero-h">
+    <picture class="hero__bg" aria-hidden="true">
+      <source id="compact" media="(max-width: 600px)" srcset="assets/storm-mobile.jpg">
+      <img id="landscape" src="assets/storm.jpg" alt="" width="1920" height="711" fetchpriority="high">
+    </picture>
+    <div class="wrap">
+      <div class="hero-text grid hero__grid">
+        <div class="hero__text span-5">
+          <h1 id="hero-h" data-enter-whole><small class="eyebrow">Windows 桌面打字特效</small>让每次落键，<br>都有回响<span>。</span></h1>
+          <p class="hero__lead">在常用的输入框里打字，雷电和剑气就会跟着节奏出现在桌面上。连续打到 30 击，屏幕四角也会亮起。</p>
+          <div class="btn-row">
+            <a class="btn btn--primary" href="#effects"><svg class="play" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3.8 16 10 5 16.2z"/></svg>看特效演示</a>
+            <a class="btn btn--secondary" href="#guide">使用指南<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
+          </div>
+          <p class="hero__proof">Windows x64　·　开发预览中</p>
+        </div>
+      </div>
+      <div class="hero__art" role="group" aria-label="切换主题封面">
+        <div class="themes">
+          <button type="button" data-theme="storm" aria-pressed="true">雷霆熔金<span>01</span></button>
+          <button type="button" data-theme="blade" aria-pressed="false">次元剑气<span>02</span></button>
+        </div>
+        <a class="jump" href="#effects" aria-label="向下看特效演示"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18m-7-7 7 7 7-7"/></svg></a>
+      </div>
+    </div>
+  </section>
+  <section id="effects" class="section ground-surface" data-moment="iris-opens" data-moment-opts='{"from":"base"}' aria-labelledby="effects-h">
+    <div class="wrap">
+      <h2 id="effects-h">看一场八连击<span>。</span></h2>
+      <div class="showcase grid">
+        <div class="reel-copy span-5">
+          <p>前半段是按下 F3 的八连击，后半段是连续打字冲到第 30 击。两段都由桌面程序离屏渲染，黑底方便看清细节。</p>
+          <div class="selector" role="group" aria-label="选择特效演示">
+            <button type="button" data-theme="storm" aria-pressed="true">
+              <img src="assets/storm-thumb.jpg" loading="lazy" alt="" width="100" height="64">
+              <span>雷霆熔金<small>落雷、金色碎片与电弧</small></span>
+            </button>
+            <button type="button" data-theme="blade" aria-pressed="false">
+              <img src="assets/blade-thumb.jpg" loading="lazy" alt="" width="100" height="64">
+              <span>次元剑气<small>青色弧刃与绯红追斩</small></span>
+            </button>
+          </div>
+          <a class="file" id="video-file" href="assets/storm.mp4">查看原视频 <small>MP4 · 60 FPS</small></a>
+          <noscript><a class="file" href="assets/blade.mp4">查看次元剑气演示</a></noscript>
+        </div>
+        <div class="screen span-7">
+          <video id="reel" controls playsinline muted preload="none" width="1440" height="810" src="assets/storm.mp4" poster="assets/poster-storm.png" aria-label="雷霆熔金，无声特效演示"></video>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section id="guide" class="section" aria-labelledby="guide-h">
+    <div class="wrap">
+      <h2 id="guide-h">从第一击开始<span>。</span></h2>
+      <div class="setup grid">
+        <div class="steps span-5">
+          <h3>打开 KeyBoom 面板</h3>
+          <p>先退出旧版。按 <kbd>F3</kbd> 预览，在面板里用 <kbd>F1</kbd> 和 <kbd>F2</kbd> 选主题。预览快捷键冲突时，用 <kbd>F4</kbd> 切换范围。</p>
+          <h3>开启全局特效</h3>
+          <p>点面板开关，切回支持的输入框试打。最小化后可从托盘恢复。按 <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>G</kbd> 暂停或恢复，重启后默认关闭。</p>
+          <h3 id="privacy">输入内容留在原应用</h3>
+          <p>KeyBoom 根据编辑通知触发，不读取输入文字。识别出的密码框和属性不明的控件会跳过。第三方控件可能漏报或标错，处理敏感信息前请先暂停。</p>
+          <div class="btn-row replay">
+            <a class="btn btn--secondary" href="#effects">看特效演示</a>
+            <a class="file" data-project href="#top">返回顶部 ↑</a>
+          </div>
+        </div>
+        <div class="panel span-7">
+          <img id="preview" loading="lazy" srcset="assets/panel-storm-mobile.webp 720w, assets/panel-storm.webp 1440w" sizes="(max-width:960px) 90vw, 52vw" src="assets/panel-storm.webp" width="1440" height="852" alt="KeyBoom 桌面主窗口，雷霆熔金主题，全局特效默认关闭">
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>
