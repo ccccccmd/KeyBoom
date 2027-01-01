@@ -42,12 +42,6 @@ async function render() {
       brush.imageSmoothingQuality = 'high';
       brush.drawImage(art, 0, 0, 800, 600);
       save('summit-small.webp', small);
-      for (const [name, hit, delay] of [
-        ['spark', 1, 0.037], ['fault', 8, 0.079], ['charged', 13, 0.12], ['split', 16, 0.20],
-      ]) {
-        draw(hit, delay, 640);
-        save(name + '.webp', art, 0.86);
-      }
 
       // A language-neutral card for both READMEs, chat links and social previews.
       const card = document.createElement('canvas');

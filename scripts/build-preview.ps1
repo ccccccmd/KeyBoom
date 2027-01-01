@@ -1,10 +1,11 @@
 # Build a local Windows preview with the application icon. No release or upload.
+# Accept -Peak for compatibility with local build commands.
 param([switch]$SkipBuild, [switch]$Peak)
 $ErrorActionPreference='Stop'
 $project=Split-Path $PSScriptRoot -Parent
 Push-Location $project
 try {
-    $target = if ($Peak) { 'target' } else { 'target/global' }
+    $target = 'target'
     if(-not $SkipBuild){
         . .\scripts\env.ps1
         cargo build --locked --release --target-dir $target --bin keyboom-desktop
@@ -22,7 +23,7 @@ try {
         node scripts/check-offline.mjs $bin
         if ($LASTEXITCODE) { throw 'The desktop privacy check failed' }
     }
-    $out=if ($Peak) { 'dist/KeyBoom-M2.4' } else { 'dist/KeyBoom-M2.1' }
+    $out='dist/KeyBoom-M2.6-Peak'
     New-Item -ItemType Directory -Force $out,'target/package' | Out-Null
     $exe=Join-Path $project 'target/package/KeyBoom.exe'
     Copy-Item -LiteralPath $bin -Destination $exe -Force

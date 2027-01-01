@@ -1,171 +1,124 @@
+// The two pages share one clip. Keep a still first frame on screen until
+// playback is allowed, and release the animation when the hero is offscreen.
 (() => {
-  const assets = new URL("./", document.currentScript.src);
-  const byId = id => document.getElementById(id);
-  const buttons = Array.from(document.querySelectorAll("button[data-theme]"));
-  const panel = byId("preview");
-  const reel = byId("reel");
-  const loop = byId("loop");
-  const unavailable = byId("unavailable");
-  const dialog = byId("peak-dialog");
-  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  const language = document.querySelector(".language");
-  const other = language.href;
-  const parameters = new URL(location.href).searchParams;
-  const menu = document.querySelector(".menu");
-  const navigation = byId("navigation");
-  const choices = Array.from(document.querySelectorAll("button[data-corner]"));
-  const paper = document.querySelector(".paper");
-  const trialLinks = [byId("try-peak"), byId("open-paper"), byId("paper-preview")].filter(Boolean);
-  let selected = "storm";
-  let pos = "tr";
+  const reel = document.getElementById('reel');
+  const loop = document.getElementById('loop');
+  const error = document.getElementById('unavailable');
+  const music = document.getElementById('music');
+  const audio = document.getElementById('rhythm');
+  const musicError = document.getElementById('music-error');
+  const language = document.querySelector('.language');
+  const poster = reel.src;
+  const animation = new URL(reel.dataset.animation, document.baseURI).href;
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const page = new URL(location.href);
+  const other = new URL(language.href);
+  let manual = ['0', '1'].includes(page.searchParams.get('loop'));
   let visible = false;
-  let manual = ["0", "1"].includes(parameters.get("loop"));
 
-  function settings(url) {
-    if (selected === "storm") url.searchParams.delete("effect");
-    else url.searchParams.set("effect", selected);
-    if (pos === "tr") url.searchParams.delete("pos");
-    else url.searchParams.set("pos", pos);
-    if (manual) url.searchParams.set("loop", loop.checked ? "1" : "0");
-    else url.searchParams.delete("loop");
-    return url;
+  function syncLinks() {
+    other.hash = ['#guide', '#privacy', '#top'].includes(location.hash) ? location.hash : '';
+    if (manual) other.searchParams.set('loop', loop.checked ? '1' : '0');
+    else other.searchParams.delete('loop');
+    language.href = other.href;
   }
-  function translation() {
-    const link = settings(new URL(other));
-    if (["#corner", "#effects", "#guide", "#privacy", "#mountain", "#top"].includes(location.hash))
-      link.hash = location.hash;
-    language.href = link.href;
+  // Native playback only. The eight-second score spans four two-second
+  // loops. Restart the cached image on play and at each audio wrap, not
+  // on a JS timer that could drift or keep running in the background.
+  let attempt = 0, alignment = 0;
+  function silence() {
+    attempt++;
+    clearTimeout(alignment);
+    audio.pause();
+    music.setAttribute('aria-pressed', 'false');
+    musicError.hidden = true;
   }
-  function remember() {
-    if (location.protocol !== "file:")
-      history.replaceState(null, "", settings(new URL(location.href)));
-    translation();
+  function align() {
+    // "playing" can precede actual clock advancement, even for local files.
+    // Only check during startup, then let both native decoders run freely.
+    clearTimeout(alignment);
+    const deadline = performance.now() + 1000;
+    function onFirstSample() {
+      if (audio.paused || music.disabled) return;
+      if (audio.currentTime === 0 && performance.now() < deadline) {
+        alignment = setTimeout(onFirstSample, 8);
+      } else if (audio.currentTime < 0.12) {
+        reel.src = animation;
+      }
+    }
+    onFirstSample();
   }
-  function showEffect() {
-    const animate = visible && loop.checked && !document.hidden && !dialog?.open && unavailable.hidden;
-    const source = new URL(animate ? selected + ".gif" : "poster-" + selected + ".png", assets).href;
-    if (reel.src !== source) reel.src = source;
+  audio.addEventListener('playing', align);
+  audio.addEventListener('seeked', align);
+  function failed() {
+    silence();
+    musicError.hidden = false;
   }
-  function retry() {
-    unavailable.hidden = true;
-    showEffect();
-  }
-  reel.addEventListener("error", () => {
-    if (!reel.src.endsWith("/" + selected + ".gif")) return;
-    unavailable.hidden = false;
-    showEffect();
+  audio.addEventListener('error', () => {
+    if (music.getAttribute('aria-pressed') === 'true') failed();
   });
-  byId("retry").addEventListener("click", retry);
-  loop.checked = manual ? parameters.get("loop") === "1" : !motion.matches;
-  loop.addEventListener("change", () => {
+  music.addEventListener('click', async () => {
+    if (music.disabled) return;
+    if (music.getAttribute('aria-pressed') === 'true') return silence();
+    const current = ++attempt;
+    music.setAttribute('aria-pressed', 'true');
+    musicError.hidden = true;
+    try {
+      if (!audio.src || audio.error) audio.src = audio.dataset.src;
+      else audio.currentTime = 0;
+      await audio.play();
+    } catch {
+      if (attempt === current) failed();
+    }
+  });
+  window.addEventListener('pagehide', silence);
+  function refresh() {
+    const playing = visible && !document.hidden && loop.checked && error.hidden;
+    const src = playing ? animation : poster;
+    if (reel.src !== src) reel.src = src;
+    music.disabled = !playing || !reel.complete || !reel.naturalWidth;
+    music.title = playing ? music.dataset.title : music.dataset.idle;
+    if (!playing) silence();
+  }
+  function preference() {
+    loop.checked = manual ? page.searchParams.get('loop') === '1'
+      : !motion.matches && !navigator.connection?.saveData;
+    syncLinks();
+    refresh();
+  }
+
+  reel.addEventListener('load', refresh);
+  reel.addEventListener('error', () => {
+    if (reel.src !== animation) return;
+    error.hidden = false;
+    refresh();
+  });
+  document.getElementById('retry').addEventListener('click', () => {
+    error.hidden = true;
+    refresh();
+  });
+  loop.addEventListener('change', () => {
     manual = true;
-    retry();
-    remember();
+    page.searchParams.set('loop', loop.checked ? '1' : '0');
+    if (location.protocol !== 'file:') {
+      page.hash = location.hash;
+      history.replaceState(null, '', page);
+    }
+    error.hidden = true;
+    syncLinks();
+    refresh();
   });
-  motion.addEventListener("change", () => {
+  motion.addEventListener('change', () => {
     manual = false;
-    loop.checked = !motion.matches;
-    remember();
-    showEffect();
+    preference();
   });
+  document.addEventListener('visibilitychange', refresh);
+  window.addEventListener('hashchange', syncLinks);
+  preference();
+  loop.closest('label').hidden = false;
+  music.hidden = false;
   new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
-    showEffect();
+    refresh();
   }).observe(reel);
-  document.addEventListener("visibilitychange", showEffect);
-
-  function select(button) {
-    const name = button.dataset.theme;
-    if (name === selected) return;
-    selected = name;
-    for (const item of buttons) item.setAttribute("aria-pressed", String(item === button));
-    byId("reel-description").textContent = button.dataset.caption;
-    byId("how").textContent = button.dataset.how;
-    const src = suffix => new URL(suffix, assets).href;
-    panel.srcset = src("panel-" + name + "-mobile.webp") + " 720w, " + src("panel-" + name + ".webp") + " 1440w";
-    panel.src = src("panel-" + name + ".webp");
-    panel.alt = button.dataset.panel;
-    reel.alt = button.dataset.animation;
-    retry();
-  }
-  for (const item of buttons) {
-    item.addEventListener("click", () => { select(item); remember(); });
-    if (item.dataset.theme === parameters.get("effect")) select(item);
-  }
-  showEffect();
-  function chooseCorner(button) {
-    pos = button.dataset.corner;
-    paper.dataset.pos = pos;
-    for (const item of choices) item.setAttribute("aria-pressed", String(item === button));
-    byId("current-corner").textContent = button.getAttribute("aria-label");
-    for (const a of trialLinks) {
-      const href = new URL(a.href);
-      href.searchParams.set("pos", pos);
-      a.href = href.href;
-    }
-  }
-  for (const item of choices) {
-    item.addEventListener("click", () => { chooseCorner(item); remember(); });
-    if (item.dataset.corner === parameters.get("pos")) chooseCorner(item);
-  }
-  translation();
-  window.addEventListener("hashchange", translation);
-
-  function setMenu(open) {
-    menu.setAttribute("aria-expanded", String(open));
-    navigation.classList.toggle("open", open);
-  }
-  if (menu && navigation) {
-    menu.addEventListener("click", () => {
-      const open = !navigation.classList.contains("open");
-      setMenu(open);
-      if (open) navigation.querySelector("a").focus({preventScroll:true});
-    });
-    document.addEventListener("click", event => {
-      if (!menu.contains(event.target)) setMenu(false);
-    });
-    document.addEventListener("focusin", event => {
-      if (!navigation.contains(event.target) && !menu.contains(event.target)) setMenu(false);
-    });
-    window.addEventListener("keydown", event => {
-      if (event.key === "Escape" && navigation.classList.contains("open")) {
-        setMenu(false);
-        menu.focus();
-      }
-    });
-    window.matchMedia("(min-width: 801px)").addEventListener("change", () => setMenu(false));
-  }
-
-  if (!dialog?.showModal) return;
-  let frame, opener;
-  for (const entry of trialLinks) entry.addEventListener("click", event => {
-    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    if (dialog.open || frame) return;
-    const trial = document.createElement("iframe");
-    trial.title = dialog.getAttribute("aria-label");
-    if (location.protocol !== "file:") trial.setAttribute("sandbox", "allow-scripts");
-    trial.referrerPolicy = "no-referrer";
-    trial.src = entry.href;
-    trial.addEventListener("load", () => {
-      if (dialog.open && frame === trial) trial.focus();
-    }, { once: true });
-    frame = trial;
-    opener = entry;
-    dialog.showModal();
-    showEffect();
-    document.dispatchEvent(new Event("peak:suspend"));
-    dialog.appendChild(trial);
-  });
-  dialog.querySelector("button").addEventListener("click", () => dialog.close());
-  window.addEventListener("message", event => {
-    if (dialog.open && frame && event.source === frame.contentWindow && event.data === "peak:exit")
-      dialog.close();
-  });
-  dialog.addEventListener("close", () => {
-    frame?.remove();
-    frame = null;
-    showEffect();
-    opener.focus({ preventScroll: true });
-  });
 })();

@@ -6,6 +6,8 @@
 /docs/download/
 /site/download/
 /KeyBoom-Exclude.txt
+/KeyBoom-Language.txt
+/KeyBoom-Peak.txt
 # Source artwork, local measurements and pre-compression image exports.
 /design/
 /benchmarks/

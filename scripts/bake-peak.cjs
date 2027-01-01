@@ -7,7 +7,10 @@ const W = 240,
     H = 180,
     columns = 8;
 const width = W * columns,
-    height = H * 8;
+    height = H * 12;
+// 20 shared tiles, then 19 per release. Sample more densely at impact
+// and landing. Keep this list in sync with RELEASE_FRAMES in peak.rs.
+const release = [0,1,2,3,4,6,8,11,14,17,19,20,21,22,23,25,29,35,41];
 const dds = Buffer.alloc(128 + width * height);
 dds.write('DDS ');
 for (const [i, x] of [
@@ -160,6 +163,7 @@ function tile(frame, pixels) {
     });
     try {
         const p = await browser.newPage();
+        p.on('pageerror', (error) => console.error(error.message.slice(0, 600)));
         const scripts = ['stone', 'mineral', 'light', 'forge']
             .map((f) => fs.readFileSync('site/assets/peak/' + f + '.js', 'utf8'))
             .join('\n');
@@ -168,11 +172,11 @@ function tile(frame, pixels) {
                 scripts +
                 '\nconst painter=peakRenderer(art);</script>'
         );
-        // #0–16 charge, #17–20 compression, #21–63 flight and recoil.
+        // The four release banks start at #20, #39, #58 and #77.
         // Contacts are live D3D instances, never baked into the next hit.
-        for (let frame = 0; frame < 64; frame++) {
+        for (let frame = 0; frame < 96; frame++) {
             const bytes = await p.evaluate(
-                ({ frame, w, h }) => {
+                ({ frame, w, h, act, tick }) => {
                     const q = Math.min(1, frame / 16);
                     let scene = {
                         ...dynamics(0, []),
@@ -182,7 +186,8 @@ function tile(frame, pixels) {
                         yaw: -0.029 * q
                     };
                     if (frame > 16) {
-                        scene = dynamics((frame - 16) / 60, Array(NEEDED).fill(0), true);
+                        scene = dynamics(tick / 60, Array(NEEDED).fill(0), true);
+                        scene.act = act;
                     }
                     painter.render(scene, w, h, true, 1.4);
                     const gl = painter.gl,
@@ -194,7 +199,9 @@ function tile(frame, pixels) {
                         result += String.fromCharCode(...pixels.subarray(n, n + 8192));
                     return btoa(result);
                 },
-                { frame, w: W * 2, h: H * 2 }
+                { frame, w: W * 2, h: H * 2,
+                  act: frame < 20 ? 1 : 1 + Math.floor((frame - 20) / release.length),
+                  tick: frame < 20 ? frame - 16 : 4 + release[(frame - 20) % release.length] }
             );
             tile(frame, Buffer.from(bytes, 'base64'));
         }
@@ -219,7 +226,7 @@ function tile(frame, pixels) {
         });
         fs.writeFileSync('assets/peak.dds', dds);
         fs.writeFileSync('assets/peak.jpg', Buffer.from(cover, 'base64'));
-        console.log('Baked 64 frames, BC3 bytes', dds.length - 128);
+        console.log('Baked 96 frames, BC3 bytes', dds.length - 128);
     } finally {
         await browser.close();
     }

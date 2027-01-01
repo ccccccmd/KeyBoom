@@ -19,7 +19,8 @@ path = "src/desktop.rs"
 
 [dependencies]
 windows = { version = "0.58", features = [
-    "Win32_Foundation",
+    "Win32_Foundation", "Win32_Globalization",
+    "Win32_Media_Audio", "Win32_Security", "Win32_System_Performance",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_DirectComposition",

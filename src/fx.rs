@@ -1,8 +1,10 @@
+#[cfg(any(test, feature = "diagnostics"))]
 use crate::input::{Hit, Kind};
+#[cfg(any(test, feature = "diagnostics"))]
 use std::f32::consts::{PI, TAU};
 
 mod peak;
-pub(crate) use peak::Peak;
+pub(crate) use peak::{Charge, Finale, Peak};
 
 pub const CAPACITY: usize = 4096;
 #[repr(C)]
@@ -39,25 +41,33 @@ impl Stroke {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Theme {
     #[default]
-    Storm,
-    Blade,
     Peak,
+    // Historical full-canvas workloads for regression tests only.
+    #[cfg(any(test, feature = "diagnostics"))]
+    Storm,
+    #[cfg(any(test, feature = "diagnostics"))]
+    Blade,
 }
 
 // Shader profile numbers, kept in the existing 40-byte instance layout.
 const SHARD: f32 = 2.;
 const STAR: f32 = 3.;
+#[cfg(any(test, feature = "diagnostics"))]
 const CUT: f32 = 4.;
 type Color = [f32; 3];
 const CYAN: Color = [0.07, 0.55, 1.0];
+#[cfg(any(test, feature = "diagnostics"))]
 const FIRE: Color = [1.0, 0.29, 0.035];
 const GOLD: Color = [1.0, 0.68, 0.11];
 const WHITE: Color = [1.0, 0.97, 0.91];
+#[cfg(any(test, feature = "diagnostics"))]
 const MINT: Color = [0.12, 1.0, 0.85];
+#[cfg(any(test, feature = "diagnostics"))]
 const ROSE: Color = [1.0, 0.07, 0.39];
 
 #[derive(Clone, Copy)]
 struct P(f32, f32);
+#[cfg(any(test, feature = "diagnostics"))]
 impl P {
     fn polar(self, a: f32, r: f32) -> P {
         let (s, c) = a.sin_cos();
@@ -89,6 +99,21 @@ impl Default for Scene {
     }
 }
 impl Scene {
+    // Peak only. Preserve the premultiplied colour/alpha ratio, and leave
+    // the eclipse anchored while changing the force of the impact.
+    pub(crate) fn tune_peak(&mut self, strength: f32, opacity: f32) {
+        if strength == 1. && opacity == 1. {
+            return;
+        }
+        for stroke in &mut self.strokes {
+            if stroke.is_peak() {
+                stroke.tint[1] *= strength;
+                stroke.tint[3] *= opacity;
+            } else {
+                stroke.tint[3] *= opacity * strength;
+            }
+        }
+    }
     pub fn new() -> Self {
         Self {
             strokes: Vec::with_capacity(CAPACITY),
@@ -109,6 +134,10 @@ impl Scene {
             shape: [width, taper],
         })
     }
+}
+
+#[cfg(any(test, feature = "diagnostics"))]
+impl Scene {
     fn ray(&mut self, p: P, angle: f32, r: f32, w: f32, col: Color, amp: f32) {
         self.line(p.polar(angle, -r), p.polar(angle, r), w, col, amp, 1.0)
     }

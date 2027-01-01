@@ -1,5 +1,5 @@
 //! Native panel. Decodes one local illustration at a time, never on the render thread.
-use super::{Auto, Panel, Shortcut, Theme};
+use super::{Auto, Music, Panel, Shortcut};
 use std::{
     cell::{Cell, RefCell},
     mem::size_of,
@@ -29,25 +29,51 @@ pub enum Spot {
     #[default]
     None,
     Caption,
+    Language,
+    Music,
     Minimize,
     Close,
     Global,
     Shortcut,
     Preview,
+    Showcase,
+    Settings,
+    Choose(usize, u8),
+    Defaults,
     Corner,
-    Prev,
-    Next,
 }
 
-pub fn hit(x: i32, y: i32) -> Spot {
+fn corner_width(p: Panel) -> i32 {
+    p.language.pick(153, 196)
+}
+
+fn hit(x: i32, y: i32, panel: Panel) -> Spot {
+    if panel.settings {
+        if (813..933).contains(&x) && (91..138).contains(&y) {
+            return Spot::Settings;
+        }
+        if (683..806).contains(&x) && (91..138).contains(&y) {
+            return Spot::Defaults;
+        }
+        if (628..923).contains(&x) && (151..371).contains(&y) {
+            let row = (y - 151) / 55;
+            if (y - 151) % 55 < 44 {
+                return Spot::Choose(row as usize, ((x - 628) / 99) as u8);
+            }
+        }
+    } else if (799..931).contains(&x) && (353..395).contains(&y) {
+        return Spot::Settings;
+    }
     match (x, y) {
         (894..960, 0..72) => Spot::Close,
         (824..894, 0..72) => Spot::Minimize,
+        (257..320, 10..62) => Spot::Language,
+        (330..566, 10..62) => Spot::Music,
         (578..816, 10..62) => Spot::Shortcut,
         (0..960, 0..72) => Spot::Caption,
         (45..242, 245..308) => Spot::Preview,
-        (41..96, 344..403) => Spot::Prev,
-        (97..151, 344..403) => Spot::Next,
+        (254.., 245..308) if x < 259 + corner_width(panel) => Spot::Corner,
+        (47..241, 352..394) => Spot::Showcase,
         (25..935, 438..558) => Spot::Global,
         _ => Spot::None,
     }
@@ -66,16 +92,11 @@ pub unsafe fn point(h: HWND, p: LPARAM, screen: bool) -> Spot {
     }
     let x = pt.x * WIDTH / rc.right;
     let y = pt.y * HEIGHT / rc.bottom;
-    if super::PANEL.get().theme == Theme::Peak && (254..412).contains(&x) && (245..308).contains(&y)
-    {
-        Spot::Corner
-    } else {
-        hit(x, y)
-    }
+    hit(x, y, super::PANEL.get())
 }
 thread_local! {
     static HOT:Cell<Spot>=const{Cell::new(Spot::None)};
-    static ART:RefCell<Option<(Theme,Picture,Picture)>>=const{RefCell::new(None)};
+    static ART:RefCell<Option<(Picture,Picture)>>=const{RefCell::new(None)};
 }
 pub unsafe fn mouse(h: HWND, m: u32, l: LPARAM) {
     if m != WM_MOUSEMOVE && m != MOUSE_LEAVE {
@@ -190,17 +211,11 @@ impl Picture {
         );
     }
 }
-unsafe fn load(t: Theme) -> Result<(Theme, Picture, Picture)> {
+unsafe fn load() -> Result<(Picture, Picture)> {
     let f: IWICImagingFactory =
         CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-    let bytes: &[u8] = match t {
-        Theme::Peak => include_bytes!("../assets/peak.jpg"),
-        Theme::Storm => include_bytes!("../assets/storm.jpg"),
-        Theme::Blade => include_bytes!("../assets/blade.jpg"),
-    };
     Ok((
-        t,
-        Picture::read(&f, bytes)?,
+        Picture::read(&f, include_bytes!("../assets/peak.jpg"))?,
         Picture::read(&f, include_bytes!("../assets/header.png"))?,
     ))
 }
@@ -315,6 +330,7 @@ unsafe fn surface(dc: HDC, rc: RECT, p: Panel) {
         SelectObject(dc, prev);
         let _ = DeleteObject(brush);
     };
+    let lang = p.language;
     let font = |height, weight| {
         CreateFontW(
             -height,
@@ -330,7 +346,7 @@ unsafe fn surface(dc: HDC, rc: RECT, p: Panel) {
             0,
             5,
             0,
-            w!("Microsoft YaHei UI"),
+            lang.pick(w!("Microsoft YaHei UI"), w!("Segoe UI")),
         )
     };
     let title = font(49, 700);
@@ -338,25 +354,49 @@ unsafe fn surface(dc: HDC, rc: RECT, p: Panel) {
     let body = font(19, 600);
     let small = font(17, 400);
     let key = font(16, 500);
-    let label = |x: i32, y: i32, f: HFONT, c: u32, s: &str| {
+    #[cfg(test)]
+    let spans = RefCell::new(Vec::<(i32, i32, i32, i32)>::new());
+    let draw = |x: i32, y: i32, f: HFONT, c: u32, s: &str, center: bool| {
         SelectObject(dc, f);
         SetTextColor(dc, rgb(c));
         let text = s.encode_utf16().collect::<Vec<_>>();
         let mut sz = SIZE::default();
         let _ = GetTextExtentPoint32W(dc, &text, &mut sz);
-        let _ = TextOutW(dc, x, y - sz.cy / 2, &text);
+        let left = if center { x - sz.cx / 2 } else { x };
+        let top = y - sz.cy / 2;
+        #[cfg(test)]
+        {
+            let (right, bottom) = (left + sz.cx, top + sz.cy);
+            assert!(
+                left >= 0 && top >= 0 && right <= WIDTH && bottom <= HEIGHT,
+                "outside panel: {s}"
+            );
+            let mut all = spans.borrow_mut();
+            assert!(
+                all.iter()
+                    .all(|&(a, b, c, d)| right <= a || left >= c || bottom <= b || top >= d),
+                "overlap at {s}, {lang:?}, {}px",
+                rc.right
+            );
+            all.push((left, top, right, bottom));
+        }
+        let _ = TextOutW(dc, left, top, &text);
     };
+    let label = |x, y, f, c, s: &str| draw(x, y, f, c, s, false);
+    let centered = |x, y, f, c, s: &str| draw(x, y, f, c, s, true);
     let hot = HOT.get();
     let bench = p.shortcut == Shortcut::Benchmark;
     block(0, 0, WIDTH, HEIGHT, 0, DARK);
     let _ = SetStretchBltMode(dc, HALFTONE);
     let _ = SetBrushOrgEx(dc, 0, 0, None);
     ART.with_borrow_mut(|a| {
-        if a.as_ref().is_none_or(|s| s.0 != p.theme) {
-            *a = load(p.theme).ok();
+        if a.is_none() {
+            *a = load().ok();
         }
-        if let Some((_, hero, logo)) = a {
-            hero.put(dc, 0, 72, 960, 355);
+        if let Some((hero, logo)) = a {
+            if !p.settings {
+                hero.put(dc, 0, 72, 960, 355);
+            }
             logo.put(dc, 27, 17, 220, 38);
         } else {
             label(34, 35, large, IVORY, "KEYBOOM")
@@ -381,10 +421,61 @@ unsafe fn surface(dc: HDC, rc: RECT, p: Panel) {
         );
     }
     if !bench {
+        // Show the target language so the switch is readable in either locale.
+        let hover = hot == Spot::Language;
+        if hover {
+            block(262, 17, 52, 38, 8, 0x303741);
+        } else {
+            paint_control(
+                dc,
+                RECT {
+                    left: 262,
+                    top: 17,
+                    right: 314,
+                    bottom: 55,
+                },
+                Control::Keycap,
+                DARK,
+            );
+        }
+        centered(
+            288,
+            36,
+            key,
+            if hover { WHITE } else { 0xd1d5dc },
+            lang.pick("EN", "中文"),
+        );
+        let enabled = p.music == Music::On;
+        let c = if enabled { 0xffba7b } else { MUTED };
+        let bg = match (enabled, hot == Spot::Music) {
+            (true, true) => 0x493122,
+            (true, false) => 0x38271f,
+            (false, true) => 0x2d343e,
+            (false, false) => 0x20252d,
+        };
+        block(333, 13, 230, 46, 10, bg);
+        for (x, height) in [(351, 8), (357, 15), (363, 22), (369, 13), (375, 7)] {
+            block(x, 36 - height / 2, 3, height, 1, c);
+        }
+        let text = match p.music {
+            Music::Off => lang.pick("电子律动 · 关", "Rhythm · Off"),
+            Music::On => lang.pick("电子律动 · 开", "Rhythm · On"),
+            Music::Failed => lang.pick("无输出 · 重试", "Retry audio"),
+        };
+        label(389, 36, small, c, text);
+        block(
+            511,
+            22,
+            39,
+            28,
+            6,
+            if enabled { 0x73452b } else { 0x383e48 },
+        );
+        label(520, 36, key, WHITE, "F8");
         let caption = match p.shortcut {
-            Shortcut::Busy => "F3 被占用 · 点击重试",
-            Shortcut::Local => "F3 仅限窗口内",
-            _ => "F3 全局预览",
+            Shortcut::Busy => lang.pick("F3 被占用 · 点击重试", "F3 in use · Retry"),
+            Shortcut::Local => lang.pick("F3 仅限窗口内", "F3 in KeyBoom only"),
+            _ => lang.pick("F3 全局预览", "F3 in all apps"),
         };
         let hl = hot == Spot::Shortcut;
         if hl {
@@ -395,22 +486,17 @@ unsafe fn surface(dc: HDC, rc: RECT, p: Panel) {
         block(762, 22, 39, 28, 6, 0x383e48);
         label(772, 36, key, WHITE, "F4");
     }
-    let (name, number) = match p.theme {
-        Theme::Storm => ("雷霆熔金", 1),
-        Theme::Blade => ("次元剑气", 2),
-        Theme::Peak => ("裂峰觉醒", 3),
-    };
+    let name = lang.pick("裂峰觉醒", "Rift Peak");
     block(47, 141, 31, 3, 1, RED);
     label(
         91,
         143,
         small,
         MUTED,
-        if p.theme == Theme::Peak {
-            "当前主题   /   16 击蓄力"
-        } else {
-            "当前主题"
-        },
+        lang.pick(
+            "每 16 击爆发一次   /   64 击觉醒",
+            "Split every 16 hits   /   Awaken at 64",
+        ),
     );
     label(43, 196, title, WHITE, name);
     block(
@@ -425,41 +511,29 @@ unsafe fn surface(dc: HDC, rc: RECT, p: Panel) {
             IVORY
         },
     );
-    mark(&[(68, 267), (68, 285), (82, 276)], DARK);
+    let show_key = !bench && p.shortcut != Shortcut::Busy;
+    let play_x = if show_key { 68 } else { 95 };
+    mark(&[(play_x, 267), (play_x, 285), (play_x + 14, 276)], DARK);
     label(
-        95,
+        play_x + 27,
         275,
         body,
         DARK,
         if bench {
-            "测试进行中"
+            lang.pick("测试进行中", "Testing")
         } else {
-            "播放预览"
+            lang.pick("播放预览", "Preview")
         },
     );
-    if !bench {
+    if show_key {
         block(185, 260, 39, 31, 6, 0xe9d9c3);
-        label(
-            if p.shortcut == Shortcut::Busy {
-                189
-            } else {
-                194
-            },
-            275,
-            key,
-            DARK,
-            if p.shortcut == Shortcut::Busy {
-                "点击"
-            } else {
-                "F3"
-            },
-        );
+        centered(204, 275, key, DARK, "F3");
     }
-    if p.theme == Theme::Peak && !bench {
+    if !bench {
         block(
             256,
             248,
-            153,
+            corner_width(p),
             55,
             10,
             if hot == Spot::Corner {
@@ -468,44 +542,134 @@ unsafe fn surface(dc: HDC, rc: RECT, p: Panel) {
                 0x202730
             },
         );
-        label(274, 275, body, WHITE, p.corner.label());
-        block(352, 260, 39, 31, 6, 0x383e48);
-        label(361, 275, key, WHITE, "F6");
-        label(48, 327, small, MUTED, "试打字母、数字、空格或回车");
+        let key_x = 256 + corner_width(p) - 55;
+        centered((256 + key_x) / 2, 275, body, WHITE, p.corner.label(lang));
+        block(key_x, 260, 39, 31, 6, 0x383e48);
+        centered(key_x + 19, 275, key, WHITE, "F6");
+        label(
+            48,
+            327,
+            small,
+            MUTED,
+            lang.pick(
+                "试打字母、数字、空格或回车",
+                "Try letters, numbers, Space or Enter.",
+            ),
+        );
     }
-    for (x, sign, spot) in [(68, -1, Spot::Prev), (122, 1, Spot::Next)] {
-        block(
-            x - 21,
-            352,
-            42,
-            42,
-            21,
-            if hot == spot { WHITE } else { 0x626971 },
+    if hot == Spot::Showcase {
+        block(47, 352, 194, 42, 8, 0x303741);
+    } else {
+        paint_control(
+            dc,
+            RECT {
+                left: 47,
+                top: 352,
+                right: 241,
+                bottom: 394,
+            },
+            Control::Keycap,
+            DARK,
+        );
+    }
+    centered(
+        119,
+        373,
+        small,
+        WHITE,
+        lang.pick("64 连击预览", "Preview 64 hits"),
+    );
+    centered(204, 373, key, WHITE, "F7");
+    if p.settings {
+        // The right side replaces the artwork. Preview controls remain
+        // live while comparing levels, even on a narrow display.
+        block(474, 72, 486, 355, 0, 0x13171d);
+        block(474, 72, 1, 355, 0, 0x323740);
+        label(501, 114, body, IVORY, lang.pick("裂峰调节", "Rift Peak"));
+        centered(
+            744,
+            114,
+            small,
+            if hot == Spot::Defaults { WHITE } else { MUTED },
+            lang.pick("恢复默认", "Reset"),
         );
         block(
-            x - 20,
+            813,
+            95,
+            120,
+            38,
+            7,
+            if hot == Spot::Settings {
+                0x3c4551
+            } else {
+                0x272d36
+            },
+        );
+        centered(873, 114, key, WHITE, lang.pick("收起   F9", "Done   F9"));
+        let names = lang.pick(
+            ["大小", "力度", "不透明度", "音量"],
+            ["Size", "Impact", "Opacity", "Volume"],
+        );
+        let values = [
+            ["75%", "100%", "125%"],
+            lang.pick(["轻柔", "标准", "强烈"], ["Soft", "Normal", "Strong"]),
+            ["50%", "75%", "100%"],
+            ["30%", "60%", "100%"],
+        ];
+        for row in 0..4 {
+            let y = 151 + row as i32 * 55;
+            label(501, y + 22, small, WHITE, names[row]);
+            block(628, y, 295, 44, 9, 0x090c11);
+            for col in 0..3u8 {
+                let selected = p.prefs.0[row] == col;
+                let x = 628 + i32::from(col) * 99;
+                let hover = hot == Spot::Choose(row, col);
+                if selected || hover {
+                    block(
+                        x + 3,
+                        y + 3,
+                        91,
+                        38,
+                        7,
+                        if selected { IVORY } else { 0x2b333e },
+                    );
+                }
+                centered(
+                    x + 48,
+                    y + 22,
+                    key,
+                    if selected { DARK } else { MUTED },
+                    values[row][col as usize],
+                );
+            }
+        }
+        let hint = if p.unsaved {
+            lang.pick(
+                "无法保存，仅本次生效",
+                "Can't save. Changes last until exit.",
+            )
+        } else if p.music == Music::On {
+            lang.pick("按 F7 试听完整连击", "Press F7 to try all 64 hits.")
+        } else {
+            lang.pick("按 F8 开启电子律动", "Press F8 to turn on sound.")
+        };
+        label(501, 390, key, MUTED, hint);
+    } else {
+        block(
+            799,
             353,
-            40,
-            40,
-            20,
-            if hot == spot { 0x424955 } else { 0x172029 },
+            132,
+            42,
+            8,
+            if hot == Spot::Settings {
+                0x393f48
+            } else {
+                0x20252e
+            },
         );
-        mark(
-            &[
-                (x - sign * 5, 367),
-                (x - sign * 3, 365),
-                (x + sign * 5, 373),
-                (x - sign * 3, 381),
-                (x - sign * 5, 379),
-                (x + sign, 373),
-            ],
-            WHITE,
-        );
+        centered(846, 374, small, WHITE, lang.pick("调节", "Adjust"));
+        centered(903, 374, key, MUTED, "F9");
     }
-    label(164, 373, key, WHITE, &format!("{number:02}"));
-    block(198, 373, 57, 2, 1, 0x76808b);
-    block(198 + (number - 1) * 19, 373, 19, 2, 1, RED);
-    label(268, 373, key, MUTED, "03");
     block(0, 427, WIDTH, 1, 0, 0x343942);
     let row_bg = if hot == Spot::Global && !bench {
         block(24, 440, 912, 115, 12, ROW_HOVER);
@@ -514,21 +678,48 @@ unsafe fn surface(dc: HDC, rc: RECT, p: Panel) {
         DARK
     };
     let (heading, desc) = if bench {
-        ("性能测试", "仅使用合成样例，关闭窗口可以停止")
+        (
+            lang.pick("性能测试", "Benchmark"),
+            lang.pick(
+                "仅使用合成样例，关闭窗口可以停止",
+                "Synthetic hits only. Close this window to stop.",
+            ),
+        )
     } else {
         match p.auto {
-            Auto::Off => ("开启全局特效", "仅感知敲击，不读取键值。密码框也会触发。"),
-            Auto::Active => ("全局特效已开启", "密码框也会触发，输入敏感信息前请先暂停。"),
+            Auto::Off => (
+                lang.pick("开启全局特效", "Enable global effects"),
+                lang.pick(
+                    "仅感知敲击，不读取键值。密码框也会触发。",
+                    "No keys recorded. Effects also play in password fields.",
+                ),
+            ),
+            Auto::Active => (
+                lang.pick("全局特效已开启", "Global effects on"),
+                lang.pick(
+                    "密码框也会触发，输入敏感信息前请先暂停。",
+                    "Pause before typing passwords or other sensitive text.",
+                ),
+            ),
             Auto::Blocked => (
-                "开启失败 · 点击重试",
-                "请检查排除名单格式或重新启动 KeyBoom。",
+                lang.pick("开启失败 · 点击重试", "Couldn’t start · Retry"),
+                lang.pick(
+                    "请检查排除名单格式或重新启动 KeyBoom。",
+                    "Check the exclusion list or restart KeyBoom.",
+                ),
             ),
         }
     };
     label(44, 478, large, WHITE, heading);
     label(44, 520, small, MUTED, desc);
     if !bench {
-        label(286, 479, small, MUTED, "离线运行");
+        label(
+            lang.pick(286, 340),
+            479,
+            small,
+            MUTED,
+            lang.pick("离线运行", "Offline"),
+        );
         if p.shortcut_ok {
             for (x, w, txt) in [(619, 54, "Ctrl"), (707, 49, "Alt"), (791, 35, "G")] {
                 paint_control(
@@ -547,7 +738,16 @@ unsafe fn surface(dc: HDC, rc: RECT, p: Panel) {
             label(682, 497, small, MUTED, "+");
             label(765, 497, small, MUTED, "+");
         } else {
-            label(555, 498, small, MUTED, "快捷键被占用 · 请点击开关");
+            label(
+                555,
+                498,
+                small,
+                MUTED,
+                lang.pick(
+                    "快捷键被占用 · 请点击开关",
+                    "Hotkey in use · Use the switch",
+                ),
+            );
         }
         let on = p.auto == Auto::Active;
         paint_control(
@@ -629,27 +829,59 @@ mod tests {
     fn buttons_are_separate_and_title_drags() {
         for (x, y, expected) in [
             (100, 30, Spot::Caption),
+            (415, 36, Spot::Music),
             (928, 30, Spot::Close),
             (858, 35, Spot::Minimize),
             (620, 36, Spot::Shortcut),
             (61, 275, Spot::Preview),
-            (67, 363, Spot::Prev),
-            (128, 374, Spot::Next),
+            (67, 363, Spot::Showcase),
+            (239, 374, Spot::Showcase),
+            (315, 373, Spot::None),
             (887, 493, Spot::Global),
             (340, 478, Spot::Global),
-            (300, 300, Spot::None),
+            (288, 36, Spot::Language),
+            (300, 300, Spot::Corner),
         ] {
-            assert_eq!(hit(x, y), expected);
+            assert_eq!(hit(x, y, Panel::DEFAULT), expected);
+        }
+    }
+    #[test]
+    fn language_and_corner_targets_follow_the_current_layout() {
+        for language in [crate::Language::En, crate::Language::Zh] {
+            let p = Panel {
+                language,
+                ..Panel::DEFAULT
+            };
+            let open = Panel {
+                settings: true,
+                ..p
+            };
+            assert_eq!(hit(854, 374, p), Spot::Settings);
+            assert_eq!(hit(864, 110, open), Spot::Settings);
+            assert_eq!(hit(749, 109, open), Spot::Defaults);
+            for row in 0..4 {
+                for col in 0..3 {
+                    assert_eq!(
+                        hit(676 + 99 * col, 173 + row * 55, open),
+                        Spot::Choose(row as usize, col as u8)
+                    );
+                }
+            }
+            assert_eq!(hit(288, 36, p), Spot::Language);
+            assert_eq!(hit(252, 36, p), Spot::Caption);
+            assert_eq!(hit(323, 36, p), Spot::Caption);
+            assert_eq!(hit(430, 275, p), language.pick(Spot::None, Spot::Corner));
         }
     }
     #[test]
     fn artwork_decodes_and_cache_releases() {
         unsafe {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
-            for theme in [Theme::Storm, Theme::Blade] {
-                let (_, cover, header) = load(theme).unwrap();
-                assert_eq!((cover.w, cover.h, header.w, header.h), (1080, 400, 440, 76));
-            }
+            let (cover, header) = load().unwrap();
+            assert_eq!((cover.w, cover.h, header.w, header.h), (1440, 532, 440, 76));
+            ART.set(Some((cover, header)));
+            release_art();
+            ART.with_borrow(|a| assert!(a.is_none()));
             for n in [16, 20, 24, 28, 32, 40, 48, 64, 96, 128, 256] {
                 DestroyIcon(icon(n).unwrap()).unwrap();
             }
@@ -663,72 +895,87 @@ mod tests {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
             let dest = std::path::Path::new("target/panels");
             std::fs::create_dir_all(dest).unwrap();
-            for (name, t, state, width, shortcut) in [
-                ("peak-large", Theme::Peak, Auto::Off, 1440, Shortcut::Global),
-                ("activity", Theme::Peak, Auto::Active, 960, Shortcut::Global),
-                (
-                    "storm-small",
-                    Theme::Storm,
-                    Auto::Off,
-                    720,
-                    Shortcut::Global,
-                ),
-                (
-                    "blade-small",
-                    Theme::Blade,
-                    Auto::Off,
-                    720,
-                    Shortcut::Global,
-                ),
-                ("peak", Theme::Peak, Auto::Off, 960, Shortcut::Global),
-                ("peak-small", Theme::Peak, Auto::Off, 720, Shortcut::Global),
-                ("storm", Theme::Storm, Auto::Off, 1440, Shortcut::Global),
-                ("blade", Theme::Blade, Auto::Off, 1440, Shortcut::Global),
-                ("busy", Theme::Blade, Auto::Blocked, 720, Shortcut::Busy),
-                ("small", Theme::Storm, Auto::Active, 720, Shortcut::Global),
-                ("local", Theme::Storm, Auto::Off, 900, Shortcut::Local),
-                ("hover", Theme::Storm, Auto::Active, 720, Shortcut::Global),
-                ("off", Theme::Storm, Auto::Off, 720, Shortcut::Global),
-                ("medium", Theme::Storm, Auto::Active, 1080, Shortcut::Global),
-                ("large", Theme::Blade, Auto::Off, 1260, Shortcut::Global),
-            ] {
-                let height = width * HEIGHT / WIDTH;
-                let dc = CreateCompatibleDC(None);
-                let mut bits = std::ptr::null_mut();
-                let map =
-                    CreateDIBSection(dc, &info(width, height), DIB_RGB_COLORS, &mut bits, None, 0)
-                        .unwrap();
-                let old = SelectObject(dc, map);
-                let mut p = PANEL.get();
-                p.theme = t;
-                p.auto = state;
-                p.shortcut = shortcut;
-                p.shortcut_ok = shortcut != Shortcut::Busy;
-                if name == "hover" {
-                    HOT.set(Spot::Global);
+            for language in [crate::Language::Zh, crate::Language::En] {
+                for (name, state, width, shortcut) in [
+                    ("bottom-right", Auto::Active, 720, Shortcut::Local),
+                    ("no-audio", Auto::Blocked, 900, Shortcut::Busy),
+                    ("top-left", Auto::Off, 1260, Shortcut::Local),
+                    ("bench", Auto::Off, 720, Shortcut::Benchmark),
+                    ("peak-large", Auto::Off, 1440, Shortcut::Global),
+                    ("activity", Auto::Active, 960, Shortcut::Global),
+                    ("peak", Auto::Off, 960, Shortcut::Global),
+                    ("peak-small", Auto::Off, 720, Shortcut::Global),
+                    ("settings", Auto::Off, 960, Shortcut::Global),
+                    ("settings-small", Auto::Off, 720, Shortcut::Global),
+                    ("busy", Auto::Blocked, 720, Shortcut::Busy),
+                    ("small", Auto::Active, 720, Shortcut::Global),
+                    ("local", Auto::Off, 900, Shortcut::Local),
+                    ("hover", Auto::Active, 720, Shortcut::Global),
+                    ("off", Auto::Off, 720, Shortcut::Global),
+                    ("medium", Auto::Active, 1080, Shortcut::Global),
+                    ("large", Auto::Off, 1260, Shortcut::Global),
+                ] {
+                    let height = width * HEIGHT / WIDTH;
+                    let dc = CreateCompatibleDC(None);
+                    let mut bits = std::ptr::null_mut();
+                    let map = CreateDIBSection(
+                        dc,
+                        &info(width, height),
+                        DIB_RGB_COLORS,
+                        &mut bits,
+                        None,
+                        0,
+                    )
+                    .unwrap();
+                    let old = SelectObject(dc, map);
+                    let mut p = PANEL.get();
+                    p.language = language;
+                    p.settings = name.starts_with("settings");
+                    p.corner = match name {
+                        "bottom-right" => crate::Corner::BottomRight,
+                        "no-audio" => crate::Corner::BottomLeft,
+                        "top-left" => crate::Corner::TopLeft,
+                        _ => crate::Corner::TopRight,
+                    };
+                    p.auto = state;
+                    p.music = if name == "no-audio" {
+                        Music::Failed
+                    } else if name == "activity" || name == "bottom-right" {
+                        Music::On
+                    } else {
+                        Music::Off
+                    };
+                    p.shortcut = shortcut;
+                    p.shortcut_ok = shortcut != Shortcut::Busy;
+                    if name == "hover" {
+                        HOT.set(Spot::Global);
+                    }
+                    paint(
+                        dc,
+                        RECT {
+                            left: 0,
+                            top: 0,
+                            right: width,
+                            bottom: height,
+                        },
+                        p,
+                    );
+                    let _ = GdiFlush();
+                    assert!(ART.with_borrow(|a| a.is_some()));
+                    std::fs::write(
+                        dest.join(format!("{name}{}.bgra", language.pick("", "-en"))),
+                        std::slice::from_raw_parts(
+                            bits.cast::<u8>(),
+                            (width * height * 4) as usize,
+                        ),
+                    )
+                    .unwrap();
+                    SelectObject(dc, old);
+                    let _ = DeleteObject(map);
+                    let _ = DeleteDC(dc);
+                    release_art();
+                    assert!(ART.with_borrow(|a| a.is_none()));
                 }
-                paint(
-                    dc,
-                    RECT {
-                        left: 0,
-                        top: 0,
-                        right: width,
-                        bottom: height,
-                    },
-                    p,
-                );
-                let _ = GdiFlush();
-                assert!(ART.with_borrow(|a| a.is_some()));
-                std::fs::write(
-                    dest.join(format!("{name}.bgra")),
-                    std::slice::from_raw_parts(bits.cast::<u8>(), (width * height * 4) as usize),
-                )
-                .unwrap();
-                SelectObject(dc, old);
-                let _ = DeleteObject(map);
-                let _ = DeleteDC(dc);
-                release_art();
-                assert!(ART.with_borrow(|a| a.is_none()));
             }
             CoUninitialize();
         }

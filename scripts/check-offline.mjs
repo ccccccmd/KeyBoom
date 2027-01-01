@@ -52,7 +52,7 @@ for (const name of imports) {
 for (const name of libraries) {
   if (/^(?:uiautomationcore|wininet|winhttp|urlmon|wsock32|ws2_32|dnsapi)\.dll$/i.test(name)) bad.push(name);
 }
-for (const marker of ['--lab-child', '--peak-bench', '--peak-soak', '--field-bench', '--global-load', 'measurements/', 'idle_s,idle_cpu_ms']) {
+for (const marker of ['--lab-child', '--peak-bench', '--peak-soak', '--music-quick', '--music-bench', '--field-bench', '--global-load', 'measurements/', 'idle_s,idle_cpu_ms']) {
   if (exe.includes(marker) || exe.includes(Buffer.from(marker, 'utf16le'))) bad.push(marker);
 }
 if (bad.length) throw Error('Review desktop privacy changes: ' + bad.join(', '));

@@ -1,5 +1,5 @@
 use crate::{
-    fx::{Peak, Scene, Theme},
+    fx::{Charge, Peak, Scene, Theme},
     gpu::Gpu,
     guard::Foreground,
     input::{Hit, Input, DEMO},
@@ -8,7 +8,7 @@ use std::{
     sync::{
         atomic::{AtomicU64, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError},
-        Arc,
+        Arc, Mutex,
     },
     time::{Duration, Instant},
 };
@@ -17,6 +17,7 @@ use windows::Win32::{
     UI::WindowsAndMessaging::{IsWindowVisible, ShowWindowAsync, SW_HIDE, SW_SHOWNOACTIVATE},
 };
 
+mod pacing;
 const INTERVAL: Duration = Duration::from_millis(150);
 const MAX_AGE: Duration = Duration::from_millis(120);
 pub const CANVAS_IDLE: Duration = Duration::from_secs(10);
@@ -28,22 +29,26 @@ struct Playback {
     trigger: Instant,
     theme: Theme,
     next: usize,
+    extended: bool,
     input: Input,
     epoch: u64,
 }
 impl Playback {
-    fn new(theme: Theme, trigger: Instant, epoch: u64) -> Self {
+    fn new(theme: Theme, trigger: Instant, epoch: u64, extended: bool) -> Self {
         Self {
             start: Instant::now(),
             trigger,
             theme,
             epoch,
             next: 0,
+            extended,
             input: Input::new(),
         }
     }
     fn len(&self) -> usize {
-        if self.theme == Theme::Peak {
+        if self.extended {
+            64
+        } else if self.theme == Theme::Peak {
             16
         } else {
             DEMO.len()
@@ -54,7 +59,12 @@ impl Playback {
             return None;
         }
         let key = DEMO[self.next % DEMO.len()];
-        let offset = INTERVAL * self.next as u32;
+        let interval = if self.extended {
+            Duration::from_millis(125)
+        } else {
+            INTERVAL
+        };
+        let offset = interval * self.next as u32;
         let due = self.start + offset;
         if now < due {
             return None;
@@ -64,7 +74,7 @@ impl Playback {
         let mut hit = self.input.tap(key, offset)?;
         if self.theme == Theme::Peak {
             hit.from = None;
-            hit.burst = self.next == self.len();
+            hit.burst = self.next.is_multiple_of(16);
         }
         Some((
             Event {
@@ -73,6 +83,7 @@ impl Playback {
                 theme: self.theme,
                 epoch: self.epoch,
                 foreground: None,
+                charge: Charge::default(),
             },
             at,
         ))
@@ -82,6 +93,7 @@ impl Playback {
 #[derive(Clone, Copy)]
 struct Event {
     hit: Hit,
+    charge: Charge,
     at: Instant,
     theme: Theme,
     epoch: u64,
@@ -117,8 +129,9 @@ pub struct Stats {
 
 enum Command {
     Hit(Event),
-    Play(Theme, Instant, u64),
+    Play(Theme, Instant, u64, bool),
     Resize(u32, u32),
+    TunePeak(f32, f32),
     Reset,
     Enable,
     Release,
@@ -128,62 +141,150 @@ enum Command {
     Sample(SyncSender<Stats>),
 }
 
+// Only hold this lock while accepting a strike or changing the score.
+// Rendering, Present, device setup and audio synthesis never run under it.
+#[derive(Default)]
+struct Track {
+    charge: Charge,
+    preview: Option<Instant>,
+    music: Option<crate::music::Player>,
+}
+impl Track {
+    fn reset(&mut self) {
+        self.charge = Charge::default();
+        self.preview = None;
+        if let Some(player) = &self.music {
+            player.reset();
+        }
+    }
+    fn accept(&mut self, state: Charge, pulse: crate::music::Pulse) {
+        self.charge = state;
+        if let Some(player) = &self.music {
+            player.push(pulse);
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Pipe {
-    tx: SyncSender<Command>,
+    tx: pacing::Sender,
     epoch: Arc<AtomicU64>,
+    track: Arc<Mutex<Track>>,
 }
 impl Pipe {
     pub(crate) fn epoch(&self) -> u64 {
         self.epoch.load(Ordering::Acquire)
     }
-    pub(crate) fn guarded(
-        &self,
-        hit: Hit,
-        at: Instant,
-        theme: Theme,
-        epoch: u64,
-        foreground: Foreground,
-    ) {
-        let _ = self.tx.try_send(Command::Hit(Event {
+    pub(crate) fn guarded(&self, hit: Hit, at: Instant, epoch: u64, foreground: Foreground) {
+        let _ = self.enqueue(Event {
             hit,
             at,
-            theme,
+            theme: Theme::Peak,
             epoch,
             foreground: Some(foreground),
-        }));
+            charge: Charge::default(),
+        });
     }
+    fn enqueue(&self, mut e: Event) -> bool {
+        if e.theme != Theme::Peak {
+            return self.tx.try_send(Command::Hit(e)).is_ok();
+        }
+        let mut track = self.track.lock().unwrap();
+        if !e.valid_at(self.epoch(), Instant::now()) || e.foreground.is_some_and(|f| !f.focused()) {
+            return false;
+        }
+        e.charge = track.charge;
+        let pulse = e.charge.strike(e.at);
+        if self.tx.try_send(Command::Hit(e)).is_err() {
+            return false;
+        }
+        track.preview = None;
+        track.accept(e.charge, pulse);
+        true
+    }
+    pub fn music(&self, enabled: bool, failed: impl FnOnce() + Send + 'static) -> bool {
+        let player = if enabled {
+            let Some(player) = crate::music::Player::new(
+                failed,
+                #[cfg(feature = "diagnostics")]
+                None,
+            ) else {
+                return false;
+            };
+            Some(player)
+        } else {
+            None
+        };
+        self.track.lock().unwrap().music = player;
+        true
+    }
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn music_probe(&self, probe: crate::music::timing::Probe) -> Option<()> {
+        let player = crate::music::Player::new(|| {}, Some(probe))?;
+        self.track.lock().unwrap().music = Some(player);
+        Some(())
+    }
+
+    pub fn preview(&self) -> bool {
+        self.start_playback(Theme::Peak, false)
+    }
+    #[cfg(feature = "diagnostics")]
     pub fn play(&self, theme: Theme) -> bool {
-        self.tx
-            .try_send(Command::Play(
-                theme,
-                Instant::now(),
-                self.epoch.load(Ordering::Acquire),
-            ))
-            .is_ok()
+        self.start_playback(theme, false)
+    }
+    pub fn showcase(&self) -> bool {
+        self.start_playback(Theme::Peak, true)
+    }
+    fn start_playback(&self, theme: Theme, extended: bool) -> bool {
+        let mut track = self.track.lock().unwrap();
+        let trigger = Instant::now();
+        if self
+            .tx
+            .try_send(Command::Play(theme, trigger, self.epoch(), extended))
+            .is_err()
+        {
+            return false;
+        }
+        track.reset();
+        track.preview = Some(trigger);
+        true
     }
     // A panel tap conveys timing only, independent of the key pressed.
     pub fn tap_peak(&self) -> bool {
         let now = Instant::now();
         self.send(crate::guard::Rhythm::default().next(now), now, Theme::Peak)
     }
+    pub fn tune_peak(&self, strength: u8, opacity: u8) -> bool {
+        self.tx
+            .try_send(Command::TunePeak(
+                strength.clamp(30, 150) as f32 / 100.,
+                opacity.clamp(25, 100) as f32 / 100.,
+            ))
+            .is_ok()
+    }
+    pub fn volume(&self, percent: u8) {
+        if let Some(player) = &self.track.lock().unwrap().music {
+            player.volume(percent);
+        }
+    }
     pub fn resize(&self, w: u32, h: u32) -> bool {
         self.tx.try_send(Command::Resize(w, h)).is_ok()
     }
     pub fn send(&self, hit: Hit, at: Instant, theme: Theme) -> bool {
         let epoch = self.epoch.load(Ordering::Acquire);
-        self.tx
-            .try_send(Command::Hit(Event {
-                hit,
-                at,
-                theme,
-                epoch,
-                foreground: None,
-            }))
-            .is_ok()
+        self.enqueue(Event {
+            hit,
+            at,
+            theme,
+            epoch,
+            foreground: None,
+            charge: Charge::default(),
+        })
     }
     pub fn clear(&self) {
+        let mut track = self.track.lock().unwrap();
         self.epoch.fetch_add(1, Ordering::AcqRel);
+        track.reset();
         let _ = self.tx.try_send(Command::Reset);
     }
     pub fn enable(&self) -> bool {
@@ -207,19 +308,29 @@ impl Pipe {
 }
 
 pub struct Renderer {
+    pacer: Option<pacing::Pacer>,
     rx: Receiver<Command>,
     epoch: Arc<AtomicU64>,
+    track: Arc<Mutex<Track>>,
 }
 
 pub fn channel() -> (Pipe, Renderer) {
     let (tx, rx) = mpsc::sync_channel(64);
+    let (tx, pacer) = pacing::Sender::wrap(tx);
     let epoch = Arc::new(AtomicU64::new(0));
+    let track = Arc::new(Mutex::new(Track::default()));
     (
         Pipe {
             tx,
             epoch: epoch.clone(),
+            track: track.clone(),
         },
-        Renderer { rx, epoch },
+        Renderer {
+            rx,
+            epoch,
+            track,
+            pacer,
+        },
     )
 }
 
@@ -247,6 +358,8 @@ impl Renderer {
         let mut scene = Scene::new();
         let mut peak = Peak::default();
         let mut hold_until: Option<Instant> = None;
+        let mut frame_deadline = None;
+        let mut style = (1., 1.);
         let mut stats = Stats::default();
         let mut active = Vec::<Event>::with_capacity(48);
         let mut pending = [None; 48];
@@ -260,7 +373,9 @@ impl Renderer {
             }
             // The deadline is set by a transparent clear, never by samples or resets.
             // After one timeout the renderer blocks indefinitely until a command.
-            let mut cmd = if let Some(until) = hold_until.take() {
+            let mut cmd = if let (Some(until), Some(pacer)) = (frame_deadline.take(), &self.pacer) {
+                pacer.wait(&self.rx, until)
+            } else if let Some(until) = hold_until.take() {
                 match self
                     .rx
                     .recv_timeout(until.saturating_duration_since(Instant::now()))
@@ -319,12 +434,15 @@ impl Renderer {
                     Err(TryRecvError::Disconnected) => return Ok(()),
                 };
                 match msg {
-                    Command::Play(theme, trigger, epoch) => {
+                    Command::TunePeak(strength, opacity) => {
+                        style = (strength, opacity);
+                    }
+                    Command::Play(theme, trigger, epoch, extended) => {
                         if gpu.is_some() && epoch == self.epoch.load(Ordering::Acquire) {
                             active.clear();
                             peak = Peak::default();
                             fresh = 0;
-                            playback = Some(Playback::new(theme, trigger, epoch));
+                            playback = Some(Playback::new(theme, trigger, epoch, extended));
                         }
                     }
                     Command::Enable | Command::Resize(..) => {
@@ -442,7 +560,7 @@ impl Renderer {
             let mut first = None;
             if let Some(score) = &mut playback {
                 if score.epoch == current {
-                    while let Some((event, due)) = score.due(now) {
+                    while let Some((mut event, due)) = score.due(now) {
                         if score.next == 1 {
                             first = Some(score.trigger);
                         }
@@ -454,6 +572,15 @@ impl Renderer {
                         }
                         if active.len() == 48 {
                             active.remove(0);
+                        }
+                        if event.theme == Theme::Peak {
+                            let mut track = self.track.lock().unwrap();
+                            if track.preview != Some(score.trigger) {
+                                break;
+                            }
+                            event.charge = track.charge;
+                            let pulse = event.charge.strike(event.at);
+                            track.accept(event.charge, pulse);
                         }
                         active.push(event);
                         pending[fresh] = Some(due);
@@ -470,18 +597,20 @@ impl Renderer {
                 if latest.epoch == current {
                     for event in &active[active.len().saturating_sub(fresh)..] {
                         if event.epoch == current {
-                            peak.strike(event.at);
+                            peak.apply(event.at, event.charge);
                         }
                     }
                     // Only the current foreground window is needed for the held image.
                     active.clear();
                     active.push(latest);
                     let hold = peak.frame(&mut scene, now);
+                    scene.tune_peak(style.0, style.1);
                     if playback.is_none() {
                         hold_until = hold;
                     }
                 }
             } else {
+                #[cfg(any(test, feature = "diagnostics"))]
                 active.retain(|e| {
                     e.epoch == current
                         && now.duration_since(e.at)
@@ -490,6 +619,7 @@ impl Renderer {
                 if active.is_empty() && !dirty {
                     continue;
                 }
+                #[cfg(any(test, feature = "diagnostics"))]
                 for (index, event) in active.iter().rev().enumerate() {
                     // Preserve the latest hits. Under extreme input rates keep older
                     // cores but spend no more geometry on their trails or borders.
@@ -524,6 +654,12 @@ impl Renderer {
                 peak = Peak::default();
                 hold_until = None;
                 fresh = 0;
+                {
+                    let mut track = self.track.lock().unwrap();
+                    if self.epoch.load(Ordering::Acquire) == current {
+                        track.reset();
+                    }
+                }
                 target.draw(&[])?;
             }
             if self.epoch.load(Ordering::Acquire) != current {
@@ -531,7 +667,19 @@ impl Renderer {
                 continue;
             }
             let before = Instant::now();
-            target.present()?;
+            // DWM still composes the corner at refresh. Wait for the next
+            // frame on the command channel so a tap can interrupt that wait.
+            let paced = self.pacer.is_some()
+                && desktop.is_some()
+                && scene.strokes.first().is_some_and(|s| s.is_peak());
+            if paced {
+                target.present_interval(0)?;
+                if hold_until.is_none() {
+                    frame_deadline = Some(now + Duration::from_micros(16_667));
+                }
+            } else {
+                target.present()?;
+            }
             stats.frames += 1;
             if cfg!(feature = "diagnostics") && bench {
                 let returned = Instant::now();
@@ -587,9 +735,10 @@ mod tests {
         let event = Event {
             hit: Input::new().tap(30, Duration::ZERO).unwrap(),
             at,
-            theme: Theme::Storm,
+            theme: Theme::Peak,
             epoch: 7,
             foreground: None,
+            charge: Charge::default(),
         };
         assert!(event.valid_at(7, at + Duration::from_millis(120)));
         assert!(!event.valid_at(7, at + Duration::from_micros(120001)));
@@ -597,7 +746,7 @@ mod tests {
     }
     #[test]
     fn peak_preview_gives_sixteen_contacts_and_one_release() {
-        let mut p = Playback::new(Theme::Peak, Instant::now(), 1);
+        let mut p = Playback::new(Theme::Peak, Instant::now(), 1, false);
         for i in 0..16 {
             let (e, _) = p.due(p.start + INTERVAL * i).unwrap();
             assert_eq!((e.hit.combo, e.hit.burst), (i + 1, i == 15));
@@ -605,8 +754,20 @@ mod tests {
         assert!(p.due(p.start + Duration::from_secs(3)).is_none());
     }
     #[test]
+    fn showcase_has_four_releases_and_no_extra_taps() {
+        let mut p = Playback::new(Theme::Peak, Instant::now(), 1, true);
+        for i in 0..64 {
+            let due = p.start + Duration::from_millis(i * 125);
+            assert!(p.due(due - Duration::from_micros(1)).is_none());
+            let (e, _) = p.due(due).unwrap();
+            assert_eq!(e.hit.burst, i % 16 == 15);
+            assert!(p.due(due).is_none());
+        }
+        assert!(p.due(p.start + Duration::from_secs(10)).is_none());
+    }
+    #[test]
     fn desktop_demo_triggers_once_per_deadline() {
-        let mut p = Playback::new(Theme::Blade, Instant::now(), 7);
+        let mut p = Playback::new(Theme::Blade, Instant::now(), 7, false);
         let start = p.start;
         for i in 0..8 {
             let due = start + INTERVAL * i;
@@ -619,13 +780,34 @@ mod tests {
         assert!(p.due(start + Duration::from_secs(30)).is_none());
     }
     #[test]
+    fn rejected_hits_do_not_charge_the_next_frame_or_note() {
+        let (tx, rx) = channel();
+        let at = Instant::now();
+        let hit = Input::new().tap(30, Duration::ZERO).unwrap();
+        assert!(!tx.send(hit, at - Duration::from_millis(121), Theme::Peak));
+        for _ in 0..64 {
+            assert!(tx.tap_peak());
+        }
+        assert!(!tx.tap_peak());
+        let mut state = tx.track.lock().unwrap().charge;
+        assert_eq!(state.strike(Instant::now()).charge, 1);
+        tx.clear();
+        rx.rx.try_iter().for_each(drop);
+        assert!(tx.tap_peak());
+        let Command::Hit(event) = rx.rx.try_recv().unwrap() else {
+            panic!()
+        };
+        let mut state = event.charge;
+        assert_eq!(state.strike(Instant::now()).charge, 2);
+    }
+    #[test]
     fn invalidation_survives_full_queue() {
         let (tx, rx) = channel();
         let h = crate::input::Input::new().tap(30, Duration::ZERO).unwrap();
         for _ in 0..64 {
-            assert!(tx.send(h, Instant::now(), Theme::Storm));
+            assert!(tx.send(h, Instant::now(), Theme::Peak));
         }
-        assert!(!tx.send(h, Instant::now(), Theme::Storm));
+        assert!(!tx.send(h, Instant::now(), Theme::Peak));
         tx.clear();
         for cmd in rx.rx.try_iter() {
             if let Command::Hit(e) = cmd {

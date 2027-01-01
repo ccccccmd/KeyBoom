@@ -29,7 +29,7 @@ Fragment vs(Streak s, uint id : SV_VertexID) {
     f.tint = s.tint;
     return f;
 }
-// The 8 x 8 atlas is baked from the same mesh as the browser trial.
+// The 8 x 12 atlas is baked from the same mesh as the browser trial.
 // Clamp at texel centres so neighbouring cells never bleed into the halo.
 Texture2D peak : register(t0);
 SamplerState linearClamp : register(s0);
@@ -37,7 +37,7 @@ float4 peakFrame(float index, float2 uv) {
     float row = floor(index / 8);
     float2 tile = float2(index - row * 8, row);
     float2 border = 0.5 / float2(240, 180);
-    return peak.SampleLevel(linearClamp, (tile + clamp(uv, border, 1 - border)) / float2(8,8), 0);
+    return peak.SampleLevel(linearClamp, (tile + clamp(uv, border, 1 - border)) / float2(8,12), 0);
 }
 float4 ps(Fragment f) : SV_TARGET {
     float u = saturate(f.uv.x);
@@ -67,8 +67,8 @@ float4 ps(Fragment f) : SV_TARGET {
         float border = min(edge.x,edge.y);
         float recoil = color.y * saturate((dot(sun,sun) - .01) * 44)
                               * saturate((border - 1) / 13);
-        uv += (uv - float2(.5,1)) * float2(-.0121,.0282) * recoil;
-        float4 pixel = lerp(peakFrame(color.x, uv), peakFrame(min(color.x+1,63), uv), color.z);
+        uv += (uv - float2(.5,1)) * float2(-.016,.034) * recoil;
+        float4 pixel = lerp(peakFrame(color.x, uv), peakFrame(min(color.x+1,95), uv), color.z);
         pixel *= saturate((border - .55) * .5);
         // BC3 stores colour and coverage separately. Restore the premultiplied
         // invariant for DirectComposition after sampling the compressed data.

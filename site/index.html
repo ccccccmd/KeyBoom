@@ -1,11 +1,13 @@
 <!doctype html>
-<html lang="{{lang}}">
+<html lang="{{lang}}" data-type="software" data-radius="soft" data-buttons="arrow">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0b0c0e">
   <meta name="referrer" content="no-referrer">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
   <title>{{title}}</title>
   <meta name="description" content="{{summary}}">
   <meta property="og:site_name" content="KeyBoom">
@@ -24,160 +26,130 @@
   <link rel="alternate icon" href="{{assets}}favicon.ico">
   <link rel="apple-touch-icon" href="{{assets}}icon.png">
   <link rel="stylesheet" href="{{assets}}site.css">
-  <noscript>
-    <style>.meter,#strike,#instruction,.action,.selector,.loop,.positions,.menu,dialog{display:none}.gallery{display:block}.interaction{height:auto}.interaction a{color:#ff9868}</style>
-  </noscript>
-  <script defer src="{{assets}}peak/stone.js"></script>
-  <script defer src="{{assets}}renderer.js"></script>
-  <script defer src="{{assets}}hero.js"></script>
   <script defer src="{{assets}}site.js"></script>
 </head>
 <body id="top">
-  <a class="skip" href="#mountain">{{skip}}</a>
-  <header class="mast">
-    <div class="identity">
+  <header class="mast nav">
+    <a class="skip" href="#guide">{{skip}}</a>
+    <div class="wrap">
       <a class="brand" href="#top" aria-label="{{home}}">
         <img src="{{assets}}keyboom.svg" alt="KeyBoom" width="151" height="26">
       </a>
-      <span class="platform">{{platform}}</span>
+      <nav id="navigation" aria-label="{{navigation}}">
+        <a href="#top" aria-current="location">{{peak}}</a>
+        <a href="#guide">{{guide}}</a>
+        <a href="#privacy">{{privacy}}</a>
+      </nav>
+      <div class="utilities">
+        <a class="language" lang="{{otherLang}}" hreflang="{{otherLang}}" href="{{other}}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3C6.5 8 6.5 16 12 21 17.5 16 17.5 8 12 3Z"/></svg>{{language}}
+        </a>
+        {{project}}
+      </div>
     </div>
-    <nav id="navigation" aria-label="{{navigation}}">
-      <a href="#corner">{{navCorner}}</a>
-      <a href="#effects">{{effects}}</a>
-      <a href="#guide">{{guide}}</a>
-      <a href="#privacy">{{privacy}}</a>
-      {{project}}
-    </nav>
-    <a class="language" lang="{{otherLang}}" hreflang="{{otherLang}}" href="{{other}}">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3C6.5 8 6.5 16 12 21 17.5 16 17.5 8 12 3Z"/></svg>{{language}}
-    </a>
-    <button class="menu" type="button" aria-label="{{navigation}}" aria-controls="navigation" aria-expanded="false">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18M3 16h18"/></svg>
-    </button>
   </header>
   <main>
-    <section class="hero" aria-labelledby="title">
-      <div class="stage">
-        <h1 id="title">
-          <span class="sr-only">{{effectTitle}}</span>
-          <img class="glyph first" aria-hidden="true" alt="" src="{{assets}}{{leftGlyph}}.svg">
-          <img class="glyph last" aria-hidden="true" alt="" src="{{assets}}{{rightGlyph}}.svg">
-        </h1>
-        <button class="mountain" id="mountain" type="button" aria-label="{{hit}}" aria-describedby="instruction">
-          <picture>
-            <source media="(max-width: 680px)" srcset="{{assets}}summit-small.webp">
-            <img src="{{assets}}summit.webp" width="1536" height="1152" alt="" fetchpriority="high" draggable="false">
-          </picture>
-          <canvas hidden aria-hidden="true"></canvas>
-          <img class="still" src="{{assets}}spark.webp" data-file="spark" alt="" hidden>
-          <span class="contact" aria-hidden="true"></span>
-        </button>
-      </div>
-      <div class="interaction">
-        <div class="meter" role="meter" aria-label="{{power}}" aria-valuemin="0" aria-valuemax="16" aria-valuenow="0">
-          <span class="ticks" aria-hidden="true"></span>
-          <span class="value" aria-hidden="true"><b>00</b><i></i>16</span>
+    <section class="hero hero-product" data-enter aria-labelledby="title">
+      <div class="wrap">
+        <div class="intro">
+          <h1 id="title">
+            <span class="platform">{{platform}}</span>
+            <span class="wordmark" aria-hidden="true">
+              <img src="{{assets}}{{leftGlyph}}.svg" {{leftSize}} alt="">
+              <img src="{{assets}}{{rightGlyph}}.svg" {{rightSize}} alt="">
+              {{seal}}
+            </span>
+            <span class="sr-only">{{peak}}</span>
+          </h1>
+          <p id="instruction">{{instruction}}</p>
         </div>
-        <div class="action">
-          <button type="button" id="strike">
-            <svg class="keyboard" viewBox="0 0 26 22" aria-hidden="true"><rect x="1" y="3" width="24" height="16" rx="2.8"/><path d="M5 7h.3m3.6 0h.3m3.6 0h.3m3.6 0h.3m3.6 0h.3M5 11h.3m3.6 0h.3m3.6 0h.3m3.6 0h.3m3.6 0h.3M9 15h8"/></svg>
-            <span class="wide">{{strike}}</span><span class="narrow">{{tap}}</span>
-          </button>
-          <button id="demo" type="button" data-stop="{{stop}}" data-play="{{demo}}">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m10 8 6 4-6 4z"/><rect x="9" y="9" width="6" height="6" rx=".5"/></svg><span>{{demo}}</span>
-          </button>
-          <a id="try-peak" aria-haspopup="dialog" aria-controls="peak-dialog" href="{{trial}}#corner">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4 0v-4m2-10h4v3"/></svg><span data-reveal="{{cornerCta}}">{{desk}}</span>
-          </a>
+        <div class="actions">
+          <a class="guide-link" href="#guide">{{start}}<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v16M5 13l7 7 7-7"/></svg></a>
+          <a class="local-link" href="#privacy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3 8.5 8 11 5-2.5 8-6 8-11V5Z"/><path d="m8.5 11.5 2.5 2.5 4.5-5"/></svg>{{local}}</a>
         </div>
-        <p id="instruction">{{instruction}}</p>
-        <noscript><p>{{noscript}} <a href="#effects">{{effects}}</a></p></noscript>
-      </div>
-      <a class="descend" href="#corner" aria-label="{{navCorner}}"><svg viewBox="0 0 22 32" aria-hidden="true"><path d="M11 2v27m-6-7 6 7 6-7"/></svg></a>
-    </section>
-    <section class="day" id="corner" aria-labelledby="corner-h">
-      <div class="spread">
-        <div class="prologue">
-          <h2 id="corner-h">{{cornerTitle}}</h2>
-          <p>{{cornerCopy}}</p>
-          <div class="positions" role="group" aria-label="{{pick}}">
-            {{corners}}
-            <span id="current-corner">{{tr}}</span>
+        <figure class="theatre">
+          <div class="summit">
+            <svg class="sky" viewBox="0 0 800 600" aria-hidden="true">
+              <g transform="translate(400 290)" stroke="currentColor" stroke-width=".9">
+                <circle r="264" opacity=".38"/>
+                <circle r="249" opacity=".24"/>
+                <circle r="256" stroke-width="4" pathLength="192" stroke-dasharray=".11 .89" opacity=".5"/>
+                <circle r="257" stroke-width="10" pathLength="32" stroke-dasharray=".026 .974" opacity=".66"/>
+                <path d="M-275 0h26M275 0h-26M0-274v20M0 274v-20"/>
+                <path d="M-291 0l6-2 6 2-6 2ZM291 0l-6-2-6 2 6 2ZM0-282l3 7-3 7-3-7ZM0 282l3-7-3-7-3 7Z" fill="currentColor"/>
+              </g>
+            </svg>
+            <img id="reel" width="768" height="576" fetchpriority="high"
+              src="{{assets}}opening.webp" data-animation="{{assets}}peak-loop.webp" alt="{{animation}}">
           </div>
-          <a class="more" id="open-paper" href="{{trial}}#corner" aria-controls="peak-dialog" aria-haspopup="dialog">
-            {{openPaper}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
-          </a>
-        </div>
-        <a class="paper" id="paper-preview" data-pos="tr" href="{{trial}}#corner"
-           aria-controls="peak-dialog" aria-haspopup="dialog" aria-label="{{openPaper}}">
-          <div class="paper-bar" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h5"/></svg>
-            {{journal}}<i></i>{{hike}}
-            <span>{{sample}}</span>
+          <div class="reel-controls" role="group" aria-label="{{controls}}">
+            <label class="loop" hidden><input id="loop" type="checkbox" aria-controls="reel"><span>{{loop}}</span></label>
+            <button id="music" type="button" aria-pressed="false" aria-controls="rhythm"
+                data-title="{{musicTitle}}" data-idle="{{musicIdle}}" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 9h4l5-4v14l-5-4H3Z"/>
+                <path class="silent" d="m16 10 5 5m-5 0 5-5"/>
+                <path class="waves" d="M16 8.5a5 5 0 0 1 0 7M19 5.5a9 9 0 0 1 0 13"/>
+              </svg>{{music}}
+            </button>
+            <audio id="rhythm" data-src="{{assets}}peak-loop.mp3" preload="none" loop></audio>
+            <a id="gif-link" href="{{assets}}peak.gif" target="_blank" rel="noopener">{{openGif}} <span aria-hidden="true">↗</span></a>
           </div>
-          <div class="writing" aria-hidden="true"><h3>{{dawn}}</h3><p>{{intro}}</p><p>{{end}}</p><span class="pen"></span></div>
-          <img src="{{assets}}corner.webp" width="240" height="180" loading="lazy" alt="">
-        </a>
-      </div>
-    </section>
-    <section id="effects" class="section" aria-labelledby="effects-h">
-      <div class="gallery">
-        <div class="choices">
-          <h2 id="effects-h">{{effectsHeading}}</h2>
-          <div class="selector" role="group" aria-label="{{choose}}">
-            {{themes}}
-          </div>
-        </div>
-        <figure>
-          <div class="screen">
-            <img id="reel" width="640" height="360" loading="lazy"
-              src="{{assets}}poster-storm.png" alt="{{stormAnimation}}">
-          </div>
-          <figcaption>
-            <p id="reel-description">{{stormCaption}}</p>
-            <label class="loop"><input id="loop" type="checkbox" aria-controls="reel"> {{loop}}</label>
-          </figcaption>
+          <p id="music-error" role="status" hidden>{{musicError}}</p>
           <p id="unavailable" role="status" hidden>{{gifError}} <button type="button" id="retry">{{retry}}</button></p>
-          <noscript>
-            <a href="{{assets}}peak.gif">{{peak}}</a> · <a href="{{assets}}storm.gif">{{storm}}</a> · <a href="{{assets}}blade.gif">{{blade}}</a>
-          </noscript>
         </figure>
+        <aside class="keys" aria-label="{{shortcuts}}">
+          <div class="keys-title">
+            <svg viewBox="0 0 30 22" aria-hidden="true"><rect x="1" y="2" width="28" height="18" rx="3"/><path d="M6 7h.4m4.1 0h.4m4.1 0h.4m4.1 0h.4m4.1 0h.4M6 11h.4m4.1 0h.4m4.1 0h.4m4.1 0h.4m4.1 0h.4M10 15h10"/></svg>
+            {{shortcuts}}
+          </div>
+          <ul>
+            <li><kbd>F3</kbd><span>{{play}}</span><span class="short">{{shortPlay}}</span></li>
+            <li><kbd>F6</kbd><span>{{corner}}</span><span class="short">{{shortCorner}}</span></li>
+            <li><kbd>F8</kbd><span>{{sound}}</span><span class="short">{{shortSound}}</span></li>
+            <li><kbd>F9</kbd><span>{{settings}}</span><span class="short">{{shortSettings}}</span></li>
+          </ul>
+        </aside>
       </div>
     </section>
     <section id="guide" class="section" aria-labelledby="guide-h">
-      <div class="desktop">
-        <img loading="lazy" id="preview" src="{{assets}}panel-storm.webp"
-          srcset="{{assets}}panel-storm-mobile.webp 720w, {{assets}}panel-storm.webp 1440w"
-          sizes="(max-width: 880px) 92vw, 52vw" width="1440" height="852" alt="{{stormPanel}}">
+      <div class="wrap desktop">
+        <div class="panel-view" data-visual>
+          <img loading="lazy" id="preview" src="{{assets}}{{panelFile}}.webp"
+          srcset="{{assets}}{{panelFile}}-mobile.webp 720w, {{assets}}{{panelFile}}.webp 1440w"
+          sizes="(max-width: 880px) 92vw, 52vw" width="1440" height="852" alt="{{peakPanel}}">
+        </div>
         <div class="instructions">
           <h2 id="guide-h">{{guideHeading}}</h2>
-          <p id="how">{{stormHow}}</p>
+          <p id="how">{{peakHow}}</p>
           <dl>
-            <div><dt>{{play}}</dt><dd><kbd>F3</kbd></dd></div>
-            <div><dt>{{corner}}</dt><dd><kbd>F6</kbd></dd></div>
-            <div><dt>{{change}}</dt><dd><kbd>F1</kbd> <kbd>F2</kbd> <kbd>F5</kbd></dd></div>
+            <div><dt>{{scope}}</dt><dd><kbd>F4</kbd></dd></div>
+            <div><dt>{{change}}</dt><dd><kbd>F7</kbd></dd></div>
+            <div><dt>{{silence}}</dt><dd><kbd>Esc</kbd></dd></div>
             <div><dt>{{toggle}}</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>G</kbd></dd></div>
           </dl>
-          <a href="#privacy" class="caution">{{warning}}</a>
           <p>{{tray}}</p>
         </div>
       </div>
     </section>
     <section class="section policy" id="privacy" aria-labelledby="privacy-h">
-      <h2 id="privacy-h">{{privacy}}</h2>
-      <div><p>{{offline}}</p><p>{{website}}</p><p><strong>{{warning}}</strong> {{pause}}</p></div>
+      <div class="wrap">
+        <h2 id="privacy-h">{{privacyHeadline}}</h2>
+        <div class="statements">
+          <article><h3>{{offlineTitle}}</h3><p>{{offline}}</p></article>
+          <article><h3>{{webTitle}}</h3><p>{{website}}</p></article>
+          <article><h3>{{warning}}</h3><p>{{pause}}</p></article>
+        </div>
+      </div>
     </section>
   </main>
-  <footer>
-    <img src="{{assets}}keyboom.svg" width="148" height="26" alt="KeyBoom" loading="lazy">
-    <span>{{preview}}</span>
-    {{project}}
-    <a href="#top">{{back}} <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V3m-7 7 7-7 7 7"/></svg></a>
+  <footer class="footer-dark closing">
+    <div class="wrap">
+      <img src="{{assets}}keyboom.svg" width="148" height="26" alt="KeyBoom" loading="lazy">
+      <span>{{preview}}</span>
+      {{project}}
+      <a href="#top">{{back}} <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V3m-7 7 7-7 7 7"/></svg></a>
+    </div>
   </footer>
-  <dialog id="peak-dialog" aria-label="{{dialog}}">
-    <button type="button" aria-label="{{close}}" title="{{close}} (Esc)" autofocus>
-      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg>
-    </button>
-  </dialog>
 </body>
 </html>

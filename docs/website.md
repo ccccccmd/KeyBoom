@@ -16,45 +16,40 @@ node scripts/site.mjs
 | English | `index.html` | `./` | [en.json](../site/en.json) |
 | 简体中文 | `zh-CN/index.html` | `./zh-CN/` | [zh.json](../site/zh.json) |
 
-Both homepages and desktop simulations are static HTML. Update the same keys in both dictionaries and keep the shared [home](../site/index.html) and [desktop](../site/assets/peak/index.html) templates free of language-specific copy. Switching languages keeps the current section, effect, corner and GIF playback setting. Windows screenshots show the actual Chinese interface.
+Both routes use the [same HTML template](../site/index.html) and localized panel images. Keep the keys in both dictionaries in sync. Switching languages preserves the section and loop preference.
 
-首页和桌面模拟都在构建时生成。两个语言文件的键必须一致。切换语言时，页面保留当前章节、主题、桌角位置和动图播放设置。英文页也使用中文客户端的实际截图。新增文案请同步更新两份词典。
+中英文页使用[同一份模板](../site/index.html)，各自展示对应语言的客户端截图。两份词典的键需要保持一致。切换语言时保留当前章节和循环播放设置。
 
-## Interaction · 试打
+## Homepage animation · 首页动图
 
-Type, press Space or Enter, or tap the peak. The 16th hit splits the peak. Hits during the burst charge the next round. The cover has no running animation. The first hit uses a rendered sample while the worker creates the 3D scene. Browsers without worker WebGL use still frames. Reduced motion keeps the charge meter without moving the mountain. Choose a corner and click the sample document to try the desktop view. Switch between light and dark paper or turn on sound. Press Esc to close the preview.
+The hero shows one pre-rendered Rift Peak loop. Its shortcut strip lists F3, F6, F8 and F9 for the Windows app. The short mobile labels share the same keys. It has no keyboard listener, live 3D renderer or document simulator. The browser loads the 768 × 576 animated WebP while the hero is visible and restores the opening frame when playback stops. The 640 × 480 GIF opens only on request. Reduced motion and data saving turn autoplay off by default. With JavaScript disabled, the poster and GIF link remain available.
 
-在首屏敲键、按空格或回车，也可以点山峰。第 16 击触发日蚀爆裂，爆裂中的敲击计入下一轮。封面静止，首击先显示渲染样帧，后台线程就绪后接管三维画面。画面回到待机后停止逐帧绘制，空闲 15 秒释放线程。没有离屏 WebGL 时使用关键帧，减弱动效模式保留计数。在「桌角预览」选好位置，点文稿即可试打。预览里能换角、切换纸张明暗或开启敲击声。按 Esc 返回。
+首页只播放「斩日」。下方的 F3、F6、F8 和 F9 仅用于说明 Windows 面板快捷键，窄屏显示简短名称。进入首屏时按需加载 768 × 576 动态 WebP，移出视口、切到后台或取消循环时显示首帧。点击「查看 GIF」才加载 640 × 480 的 GIF 原文件。减弱动效和省流量模式默认关闭自动播放。禁用 JavaScript 后仍可查看首帧和 GIF。页面没有键盘监听、实时三维渲染或模拟文稿。
 
-The homepage only responds in the visible trial area. No typed text is saved, displayed or sent to the worker. Each hit reveals one character of the preset 16-character line. No external fonts, analytics or audio services are required.
+### Music · 电子律动
 
-首屏试打仅在山体可见时生效。页面不记录或回显输入，后台线程只接收动画状态，模拟文稿里的最后一句预先写好，每击显示一个字符，第 16 击显示完整句子。站点没有外部字体、统计脚本或在线音频服务。
+The **Music** button loads the local MP3 on demand. The site does not remember sound across visits. Turning off looping, scrolling the animation out of view or hiding the page stops playback and clears the switch. The GIF itself is silent.
 
-## Effects gallery · 特效演示
+音乐默认关闭，点击「音乐」才加载音轨。关闭循环、动图滚出屏幕或页面转入后台后，音乐停止，返回页面需要手动重新打开。减弱动效或省流量模式下要先开启循环。GIF 原件不含音轨。
 
-The gallery starts with Thunderstrike and loops one GIF at a time. If the GIF fails to load, the page shows a still image and a retry button. It switches back to a still when out of view, when the tab is hidden or when the desktop preview is open. With reduced motion, visitors can start the loop explicitly.
+The optional Rust test renders the desktop synthesizer with a synthetic strike every 125 ms. Hit 16 falls at 800 ms in the two-second loop. The bass accent follows four 60 Hz frames later. The score spans four loops with a short tail blend. Regenerate only when the clip or score changes.
 
-演示区默认选中雷霆熔金，只播放当前主题的 GIF。加载失败时显示静态图和重试按钮。滚出视口、切到后台或打开桌面比例预览时恢复静帧。取消「循环播放」可以停在海报上。系统开启减弱动效时，默认不播放。
-
-Regenerate the three GIFs on Windows with D3D11 and FFmpeg on PATH. With the default preview path, run the following commands from the repository root. If `KEYBOOM_PREVIEW` is set, pass that directory as the first argument to `site-gifs.mjs`.
-
-更新动图需要支持 D3D11 的 Windows 机器和 FFmpeg。使用默认输出目录时，在仓库根目录运行以下命令。如果设置了 `KEYBOOM_PREVIEW`，将对应目录作为 `site-gifs.mjs` 的第一个参数。
+从仓库根目录运行以下命令，可用桌面版同款合成器重新生成 8 秒音轨。普通网站构建直接复制 MP3，无需 Rust 或 FFmpeg。
 
 ```powershell
-cargo test --offline --locked --lib gpu::preview::peak_clip -- --ignored --exact
-cargo test --offline --locked --lib gpu::preview::render -- --ignored --exact
-node scripts/site-gifs.mjs
+. .\scripts\env.ps1
+cargo test --locked --offline --lib music::score::tests::website_loop -- --ignored --exact
+ffmpeg -nostdin -v error -y -i target/music/peak-loop.wav -map_metadata -1 -c:a libmp3lame -b:a 160k site/assets/peak-loop.mp3
 ```
 
-## Visuals and browser checks · 素材与浏览器验证
+## Assets and browser checks · 素材与浏览器验证
 
-- [site-art.cjs](../scripts/site-art.cjs) renders both mountain covers, the corner preview, the fallback frames and the 1280 × 640 share card. The background is a separate [static image](../site/assets/range.webp). [bake-peak.cjs](../scripts/bake-peak.cjs) renders the desktop atlas and panel artwork. Use the same revision of the shared mesh and shaders for both.
-- 首页素材和桌面图集应取自同一版山体与着色器。[裂峰](../site/assets/peak.gif)、[雷霆](../site/assets/storm.gif)、[剑气](../site/assets/blade.gif) 的 GIF、海报和缩略图取自 D3D11 离屏演示，面板图由客户端绘制。禁止用真实桌面、账号或输入内容作为演示素材。
-- The optional [browser checks](../scripts/site-browser.cjs) use local files and a loopback project path. They exercise typing, touch, language switching, media, dialog focus, reduced motion and fallback.
-- 下列可选步骤需要能被 Node.js 加载的 Playwright 和本地 Chromium，可用 `KEYBOOM_CHROMIUM` 指定浏览器路径。浏览器验证使用合成敲击，仅连接本机回环地址。
+[site-gifs.mjs](../scripts/site-gifs.mjs) renders the homepage clip and README examples from the same mesh and shaders used to [bake the desktop atlas](../scripts/bake-peak.cjs). It uses local Playwright, WebGL 2 Chromium and FFmpeg with libwebp_anim. Add `--encode-only` to reuse the PNG frames in `target/peak-gallery`. The site ships just the first loop, opening still, matching GIF and optional soundtrack.
+
+[动图脚本](../scripts/site-gifs.mjs)使用客户端同版模型和着色器。首帧取自第一段的第 0 帧。README 保留桌面程序的各段效果示例，网站构建仅收录第一段及对应音轨。分享图由 [site-art.cjs](../scripts/site-art.cjs) 生成。以下可选步骤需要本地 Playwright 和支持 WebGL 2 的 Chromium，可用 `KEYBOOM_CHROMIUM` 指定浏览器路径。生成动图还需要带 libwebp_anim 的 FFmpeg。
 
 ```powershell
-node scripts/site-art.cjs
+node scripts/site-gifs.mjs
 node scripts/site-browser.cjs
 ```
 

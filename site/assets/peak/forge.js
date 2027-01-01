@@ -80,6 +80,34 @@ function makeSparks() {
         );
       }
     }
+    // The front and back halves are depth tested against the actual peak.
+    // Vary arc lengths, rather than flashing a complete circle per hit.
+    const nova = s.act === 4 ? s.opening : 0;
+    const orbit = smooth(0.16, 0.69, q) * (1 - 0.86 * s.clamp) *
+      (1 - smooth(0, 0.107, age)) + nova;
+    if (orbit > 0.001 && !s.calm) {
+      const scale = 1 - 0.29 * s.clamp + 0.06 * nova;
+      for (let band = 0; band < 2; band++) {
+        const tilt = 0.315 + 0.156 * band + 0.08 * q + (band ? -0.74 : 0.22) * nova;
+        const r = (1.09 + 0.105 * band) * scale;
+        const ca = cos(tilt), sa = sin(tilt);
+        const strength = orbit * (band ? smooth(0.47, 0.955, q) : 1);
+        let x0, y0;
+        for (let j = 0; j <= 108; j++) {
+          const t = j / 108 * TAU, k = sin(t);
+          const ux = cos(t) * r, uy = -k * (0.225 + 0.052 * band) * scale;
+          const x = ca * ux - sa * uy, y = sa * ux + ca * uy - 0.085;
+          const pulse = 0.5 + 0.5 * cos(2 * t + q * 4 + (s.speed || 0) * 1.76 + band * 2.7 + nova * 1.8);
+          const intensity = (0.105 + 2.12 * pulse ** 4) * strength * (0.66 + 0.32 * k);
+          if (j) {
+            const warm = band === 0;
+            line(x, y, 0.82*k, x-x0, y-y0, 0.013 + 0.009 * pulse, warm ? 1.95 : 0.14,
+              warm ? 0.85 : 1.08, warm ? 0.18 : 2.2, intensity);
+          }
+          x0 = x; y0 = y;
+        }
+      }
+    }
     // A separate ballistic fan per tap. Keep the previous fan alive
     // when the next one starts, even with very fast successive edits.
     for (const hit of s.hits) {
@@ -159,11 +187,13 @@ function peakRenderer(canvas) {
   });
   if (!gl) throw new Error("需要浏览器支持 WebGL 2");
   const float = !!gl.getExtension("EXT_color_buffer_float") && !!gl.getExtension("EXT_float_blend");
+  // Queue every program before the first synchronous status query. This lets
+  // the driver compile in parallel with mesh and texture generation.
+  const programs = [];
   function shader(type, src) {
     let s = gl.createShader(type);
     gl.shaderSource(s, src);
     gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
     return s;
   }
   function pipeline(v, f) {
@@ -173,9 +203,7 @@ function peakRenderer(canvas) {
     gl.attachShader(p, a);
     gl.attachShader(p, b);
     gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-    gl.deleteShader(a);
-    gl.deleteShader(b);
+    programs.push([p, a, b]);
     let cache = {};
     function loc(k) {
       if (cache[k] === undefined) cache[k] = gl.getUniformLocation(p, k);
@@ -263,6 +291,14 @@ function peakRenderer(canvas) {
   const tile = texture(makeStoneTile(data.noise), 512, 512, true),
     veinA = texture(veins(42)),
     veinB = texture(veins(1164));
+  for (const [program, vs, fs] of programs) {
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      throw new Error([gl.getShaderInfoLog(vs), gl.getShaderInfoLog(fs), gl.getProgramInfoLog(program)].filter(Boolean).join("\n"));
+    }
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+  }
+  programs.length = 0;
   data.vertices = null;
   data.indices = null;
   function buffer(w, h, z = false) {
@@ -315,6 +351,7 @@ function peakRenderer(canvas) {
       p.vec("event", s.gap, s.yaw, s.snap, s.opening);
       p.vec("motion2", s.clamp, s.ripple, s.drift, s.tau);
       p.num("cadence", s.speed);
+      p.num("act", s.act || 0);
       const hit = s.hits.at(-1);
       p.vec("hammer", s.push, hit?.x ?? 0, hit?.y ?? 0, hit?.age ?? 1);
       p.vec("view", h / w / extent, 1 / extent, compact ? 1 : 0, s.calm ? 0 : h);
@@ -335,7 +372,13 @@ function peakRenderer(canvas) {
     land.int("veinL", 1);
     land.int("veinR", 2);
     gl.bindVertexArray(rock.vao);
-    gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_INT, 0);
+    // The eruption and corona separate the same 3-D mesh into three
+    // oblique shelves. Extra passes are confined to the open part of a shot.
+    const strata = (s.act === 2 || s.act === 4) && s.opening > 0.001 && s.snap < 0.38;
+    for (let slab = strata ? -1 : 0; slab <= (strata ? 1 : 0); slab++) {
+      land.num("slab", slab);
+      gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_INT, 0);
+    }
     gl.depthMask(false);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);

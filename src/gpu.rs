@@ -388,16 +388,16 @@ impl Gpu {
     }
 
     // The context keeps these immutable resources bound across canvas parking.
-    // The other themes never upload this texture.
+    // Upload the atlas lazily on the first frame that needs it.
     fn load_peak(&mut self) -> Result<()> {
-        const DDS: &[u8; 128 + 1920 * 1440] = include_bytes!("../assets/peak.dds");
+        const DDS: &[u8; 128 + 1920 * 2160] = include_bytes!("../assets/peak.dds");
         unsafe {
             let device = self.context.GetDevice()?;
             let mut texture = None;
             device.CreateTexture2D(
                 &D3D11_TEXTURE2D_DESC {
                     Width: 1920,
-                    Height: 1440,
+                    Height: 2160,
                     MipLevels: 1,
                     ArraySize: 1,
                     Format: DXGI_FORMAT_BC3_UNORM,
@@ -485,6 +485,9 @@ impl Gpu {
         }
     }
     pub fn present(&mut self) -> Result<()> {
+        self.present_interval(1)
+    }
+    pub(crate) fn present_interval(&mut self, interval: u32) -> Result<()> {
         let canvas = self
             .canvas
             .as_mut()
@@ -496,15 +499,15 @@ impl Gpu {
                     pDirtyRects: &mut rect,
                     ..Default::default()
                 };
-                let result = swap.Present1(1, DXGI_PRESENT(0), &params);
+                let result = swap.Present1(interval, DXGI_PRESENT(0), &params);
                 if result == DXGI_ERROR_INVALID_CALL || result == DXGI_ERROR_UNSUPPORTED {
                     self.partial = None;
-                    canvas.swap.Present(1, DXGI_PRESENT(0)).ok()?;
+                    canvas.swap.Present(interval, DXGI_PRESENT(0)).ok()?;
                 } else {
                     result.ok()?;
                 }
             } else {
-                canvas.swap.Present(1, DXGI_PRESENT(0)).ok()?;
+                canvas.swap.Present(interval, DXGI_PRESENT(0)).ok()?;
             }
             canvas.damage.presented();
             // On startup and resume the compositor must never see a buffer

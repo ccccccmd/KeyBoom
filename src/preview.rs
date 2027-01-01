@@ -224,19 +224,26 @@ fn peak_clip() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let read = unsafe { readback(&device, 240, 180)? };
     let mut gpu = Gpu::pipeline(device, ctx, swap, 240, 180, None)?;
     gpu.load_peak()?;
-    // One complete F3 score and a second clip that keeps striking through
-    // the first explosion. Both are the real D3D output with alpha intact.
-    for (name, count, interval, frames) in
-        [("peak.bgra", 16, 9, 210), ("peak-chain.bgra", 32, 6, 270)]
-    {
+    // F3 preview, a continuous chain and the 64-hit F7 audition clip.
+    // Use the WAV sample clock even for hits between two displayed frames.
+    let f3: [u32; 16] = std::array::from_fn(|i| i as u32 * 9 * 800);
+    let chain: [u32; 32] = std::array::from_fn(|i| i as u32 * 6 * 800);
+    let music = crate::music::audition_hits();
+    for (name, hits, frames) in [
+        ("peak.bgra", &f3[..], 210),
+        ("peak-chain.bgra", &chain[..], 270),
+        ("peak-music.bgra", &music[..], 720),
+    ] {
         let mut peak = crate::fx::Peak::default();
         let mut scene = Scene::new();
         let start = Instant::now();
         let mut stream = std::io::BufWriter::new(std::fs::File::create(dest.join(name))?);
+        let mut next = 0;
         for frame in 0..frames {
             let now = start + Duration::from_secs_f64(frame as f64 / 60.);
-            if frame < count * interval && frame % interval == 0 {
-                peak.strike(now);
+            while let Some(&sample) = hits.get(next).filter(|&&s| s <= frame * 800) {
+                peak.strike(start + Duration::from_secs_f64(sample as f64 / 48_000.));
+                next += 1;
             }
             scene.strokes.clear();
             peak.frame(&mut scene, now);

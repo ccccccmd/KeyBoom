@@ -20,7 +20,9 @@ use windows::Win32::{
 mod idle;
 pub use idle::idle_bench;
 mod desktop_load;
+mod music;
 pub use desktop_load::{composition, peak_load, residency};
+pub use music::music_load;
 
 #[derive(Clone, Copy)]
 enum Pattern {

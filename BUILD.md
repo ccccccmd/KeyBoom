@@ -9,11 +9,11 @@ Windows x64, stable Rust with rustfmt and Clippy, PowerShell 7. The runtime requ
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
-.\scripts\build-preview.ps1 -Peak
-.\dist\KeyBoom-M2.4\KeyBoom.exe
+.\scripts\build-preview.ps1
+.\dist\KeyBoom-M2.6-Peak\KeyBoom.exe
 ```
 
-The preview script embeds the icon in a copy of the Release binary. Close any previous instance before starting the preview. Global triggering is off by default. F3 previews the selected theme. The `-Peak` switch writes to its own preview directory and preserves any existing exclusion file there.
+The preview script embeds the icon in a copy of the Release binary. Close any previous instance before starting the preview. Global triggering is off by default. F3 previews the first 16 hits of Rift Peak. F6 cycles through the corners, F7 plays the full 64-hit sequence and F8 toggles sound. F9 opens the size, impact, opacity and volume controls. The script keeps the existing exclusion file in the preview directory.
 
 预览脚本把图标写入 Release 副本，保留已有的本地排除配置。启动前先在托盘右键退出其他实例，以免热键冲突。全局模式默认关闭。`cargo run` 默认启动桌面版 `keyboom-desktop`。`-Peak` 会把新版放在独立目录中。
 
@@ -22,7 +22,7 @@ The default desktop build excludes automated benchmarks and measurement writers.
 日常版不含自动基准和测量文件写入功能。请分目录构建诊断版。首条命令检查日常版的直接导入、延迟导入和诊断标记，无法覆盖所有运行时行为。最后一条命令单独编译早期 M1 窗口版。
 
 ```powershell
-node scripts/check-offline.mjs dist/KeyBoom-M2.4/KeyBoom.exe
+node scripts/check-offline.mjs dist/KeyBoom-M2.6-Peak/KeyBoom.exe
 cargo build --locked --release --features diagnostics --target-dir target/diagnostics --bin keyboom-desktop
 cargo build --locked --release --features diagnostics --bin keyboom
 ```
@@ -42,6 +42,20 @@ Run on a local Windows desktop with a hardware GPU. The quick run uses short tim
 .\scripts\bench-idle.ps1
 cargo test --locked --lib gpu::preview::restored_canvas_matches_warm_pixels -- --ignored
 ```
+
+## Electronic rhythm · 电子律动
+
+The diagnostic run needs a Windows playback device. It mutes its own stream and measures synthetic hits against the WASAPI clock. The two ignored tests export a WAV and matching offscreen frames without using a microphone or capturing the screen.
+
+用上面的诊断版运行约三分钟，输出三份 `measurements/music-*.csv`。日常版没有这些开关。短测可改用 `--music-quick`，会跳过变速段和完整的画布回收等待，另测 F7 的 64 个音头、64 次画面提交和 4 次爆裂。详见[测试口径](docs/performance.md)。
+
+```powershell
+.\target\diagnostics\release\keyboom-desktop.exe --music-bench
+cargo test --locked --lib music::score::tests::audition -- --ignored --exact
+cargo test --locked --lib gpu::preview::peak_clip -- --ignored --exact
+```
+
+The 64-hit WAV is in `target/music/KeyBoom-M2.6.1.wav`. The matching frames are in `target/peak-preview/peak-music.bgra` (240 × 180 BGRA at 60 fps).
 
 ## Website · 官网
 

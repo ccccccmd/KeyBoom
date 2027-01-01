@@ -1,17 +1,24 @@
-KeyBoom · 裂峰觉醒预览版
+KeyBoom M2.6.1 · 裂峰觉醒与电子律动（试用版）
 适用于 Windows x64，需硬件 D3D11 和桌面合成。
 
 退出其他 KeyBoom 实例，双击 KeyBoom.exe。
-默认是「裂峰觉醒」。在控制面板敲字母、数字、空格或回车都会触发一击，裂纹逐步攀升，红日渐蚀。
-第 16 击劈开山峰，山体迅速合拢。爆裂期间继续敲击，会接着为下一轮蓄力。
-按 F3 或点「播放预览」看完整连击。面板里用 F6 或点位置按钮轮换四个角，Esc 停止并关闭全局模式。
-F1 雷霆熔金，F2 次元剑气，F5 裂峰觉醒。也可以点左右箭头切换。F4 释放或重新注册全局 F3。
-前两个主题保留原来的全屏八连击预览。裂峰试用版为静音，位置选择仅在本次运行中生效。
+点左上角标志旁的 EN 或中文，也可以右键托盘图标切换语言。初次启动跟随系统，手动选择后只在同目录的 KeyBoom-Language.txt 保存 zh 或 en。
+在控制面板敲字母、数字、空格或回车都会触发一击，裂纹逐步攀升，红日渐蚀。
+星环会随敲击逐渐亮起。第 16 击斩日，第 32 击喷出熔岩，第 48 击雷霆贯峰，第 64 击日蚀落入山心，三层山体分开再合拢。
+爆裂时的敲击照样蓄力。停打 2 秒后剩余蓄力逐渐消退，4.5 秒后回到第一轮。
+按 F9 调节大小、力度、不透明度和音量。四项设置保存在同目录的 KeyBoom-Peak.txt，切换大小会清空当前动画。
+按 F7 或点「64 连击预览」看完整四轮。按 F3 或点「播放预览」看短版。面板里用 F6 或点位置按钮轮换四个角，Esc 停止并关闭全局模式。
+按 F4 切换 F3 的作用范围。角落位置仅在本次运行中生效。
+
+每次启动默认静音。在裂峰面板点击「电子律动」或按 F8 开启，再按 F7 试听四轮。建议先调低音量。
+每击有一个短音。第 4、8、12 击逐层加入鼓点、踩镲和琶音，第 16 击随山体劈开落下重拍。
+停手约 2 秒后尾音消失。按 F8 可静音。
+听不到声音时，检查 Windows 默认播放设备，回到面板重新开启电子律动。
 点「开启全局特效」，切回微信、IDE 或其他应用试打，无需逐个授权。最小化后在托盘操作。
 Ctrl + Alt + G 暂停或恢复。热键被占用时可直接点开关。每次启动默认关闭。
-点 × 或最小化按钮只收起面板，当前开关和主题保持不变。左键单击托盘图标恢复，右键选择「退出 KeyBoom」结束程序。
+点 × 或最小化按钮只收起面板，当前开关保持不变。左键单击托盘图标恢复，右键选择「退出 KeyBoom」结束程序。
 
-全局模式只感知敲击。密码框也会触发，旁人可能看到敲击节奏。输入敏感内容或共享屏幕前请先暂停。
+全局模式只感知敲击。密码框也会触发，旁人可能看到或听到敲击节奏。输入敏感内容或共享屏幕前请先暂停。
 程序离线运行，不读取按键数据包、具体键码、文字、窗口标题或剪贴板，不记录敲击历史，不上传数据。
 回车、方向键和快捷键也可能触发。每两条活动通知估算一击，长按和交叠输入可能造成偏差。
 切换应用后会在本机按前台进程名核对排除名单。可在 KeyBoom-Exclude.txt 里每行写一个 exe 名，关闭全局特效再开启即可重载。
@@ -21,3 +28,15 @@ Ctrl + Alt + G 暂停或恢复。热键被占用时可直接点开关。每次�
 
 尾迹完全消失后，静置 10 秒会自动回收画布，保留图形设备。下一击按需恢复。
 如需对照旧策略，可在终端运行 .\KeyBoom.exe --keep-canvas。
+
+KeyBoom M2.6.1 · Rift Peak · Windows x64 preview
+
+Open KeyBoom.exe. Choose EN or 中文 next to the logo or from the tray menu.
+The first launch follows Windows. A manual choice saves only en or zh in KeyBoom-Language.txt.
+In the panel, press F7 for all 64 hits. Hit 16 cuts through the sun, 32 releases lava, 48 strikes the mountain with lightning, and 64 pulls the eclipse into its core. Charge starts fading after 2 seconds. A 4.5-second pause resets the sequence.
+Press F9 to adjust size, impact, opacity and volume. KeyBoom-Peak.txt stores the four choices. Changing the size clears the animation.
+Press F3 to preview 16 hits. Press F8 in Rift Peak to toggle rhythm. Sound starts off.
+Press F4 to change the scope of F3. Press F6 to move the mountain to another corner.
+Turn on global effects to use KeyBoom in other apps. Ctrl + Alt + G pauses or resumes them.
+Password fields also trigger effects. Pause before typing sensitive information.
+KeyBoom runs offline and does not record keystrokes. Close hides the panel. To quit, right-click the tray icon and choose Quit KeyBoom.

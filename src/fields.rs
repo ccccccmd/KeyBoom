@@ -18,7 +18,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     DefWindowProcW(h, m, w, l)
 }
 
-pub fn run() -> Result<()> {
+pub fn run(lang: super::Language) -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let module = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -38,7 +38,7 @@ pub fn run() -> Result<()> {
         let h = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             name,
-            w!("KeyBoom · 敲击测试"),
+            lang.pick(w!("KeyBoom · 敲击测试"), w!("KeyBoom · Typing test")),
             WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -51,7 +51,10 @@ pub fn run() -> Result<()> {
         )?;
         let label = CreateWindowExW(
             WINDOW_EX_STYLE::default(), w!("STATIC"),
-            w!("先在主面板开启全局特效，再切回这个窗口。\r\n\r\n敲几下空格或回车，观察屏幕角落。\r\n这里没有输入框，请勿使用敏感内容。"),
+            lang.pick(
+                w!("先在主面板开启全局特效，再切回这个窗口。\r\n\r\n敲几下空格或回车，观察屏幕角落。\r\n这里没有输入框，请勿使用敏感内容。"),
+                w!("Turn on global effects in KeyBoom, then return here.\r\n\r\nPress Space or Enter a few times to try the effect.\r\nThere is no text box. Do not type sensitive information."),
+            ),
             WS_CHILD | WS_VISIBLE,
             scale(22), scale(20), scale(452), scale(104), h, None, module, None,
         )?;

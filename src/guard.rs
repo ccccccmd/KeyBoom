@@ -4,7 +4,6 @@ mod activity;
 
 use crate::{
     engine::Pipe,
-    fx::Theme,
     input::{Hit, Kind},
 };
 use std::time::{Duration, Instant};
@@ -245,7 +244,6 @@ impl Session {
     pub fn notify_activity(
         &mut self,
         pipe: &Pipe,
-        theme: Theme,
         place: impl FnOnce() -> windows::core::Result<()>,
     ) -> windows::core::Result<()> {
         let now = Instant::now();
@@ -267,7 +265,7 @@ impl Session {
         }
         if let (Some(foreground), Some(hit)) = (foreground, self.current.pulse(now)) {
             place()?;
-            pipe.guarded(hit, now, theme, pipe.epoch(), foreground);
+            pipe.guarded(hit, now, pipe.epoch(), foreground);
         }
         Ok(())
     }

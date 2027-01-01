@@ -104,6 +104,10 @@ uniform vec4 event;   // gap, angle, snap phase, release
 uniform vec4 hammer; // spring displacement, contact x / y, contact age
 uniform vec4 motion2; // pressure, tap, drift, phase
 uniform float cadence;
+// Act 1 cleaves the eclipse, 2 raises the crust, 3 tears it into orbit.
+// The displacement is per vertex. Fragment cuts stay in object space.
+uniform float act;
+uniform float slab;
 uniform vec4 view;    // x projection, y projection, transparent, pixel scale
 uniform sampler2D stone;
 #define T motion.x
@@ -118,6 +122,11 @@ uniform sampler2D stone;
 #define TAP motion2.y
 #define DRIFT motion2.z
 #define PHASE motion2.w
+float mantle(){return act==2. ? OPEN : 0.;}
+float thunder(){return act==3. ? OPEN : 0.;}
+float corona(){return act==4. ? OPEN : 0.;}
+float cutOpen(){return act==1. ? OPEN : 0.;}
+bool layered(){return (act==2. || act==4.) && OPEN>.001 && AGE<.38;}
 float sat(float v){return clamp(v,0.,1.);}
 float sq(float v){return v*v;}
 float hash(vec2 p) {
@@ -143,9 +152,11 @@ float fault(float y) {
     return .173+(.072+y)*.612;
 }
 vec3 plasma(float v) {
-    vec3 blue=mix(vec3(.021,.308,1.29),vec3(.291,.776,1.29),smoothstep(.17,.53,v));
-    vec3 hot=mix(blue,vec3(1.51,.421,.021),smoothstep(.46,.762,v));
-    return mix(hot,vec3(1.18,.217,.018),smoothstep(.79,2.225,AGE)*smoothstep(.01,.17,Q));
+    vec3 ice=mix(vec3(.026,.29,1.33),vec3(.24,.98,1.86),smoothstep(.15,.66,v));
+    vec3 sun=mix(ice,vec3(1.77,.62,.096),smoothstep(.78,.997,v));
+    sun=mix(sun,vec3(2.25,.267,.012),sat(mantle()*2.2));
+    sun=mix(sun,vec3(.29,.13,1.94),sat(thunder()*3.));
+    return mix(sun,vec3(.162,.86,2.36),sat(corona()*2.8));
 }
 float energize(float y) {
     return (1.-PRESS*.67)*smoothstep(.002,.056,Q)*(1.-smoothstep(-.669+1.39*Q,-.344+1.37*Q,y));
@@ -181,7 +192,27 @@ void main(){
     vec3 p=position;
     float fade=1.;
     float freeFlight=0.;
-    if(type>=3.) {
+    if (slab!=0. && type>=3.) { gl_Position=vec4(2.,2.,2.,1.);return; }
+    if(type>4.5) {
+        // Ring fragments have their own axis, eccentricity and angular speed.
+        float spin=max(AGE,0.)*(2.47+force.y*.66);
+        float a=force.x*6.283185+.59*Q+spin;
+        float ang=.319+.174*force.z+.074*Q+.19*corona();
+        float radius=(.98+.21*force.y)*(1.-.30*PRESS+.053*corona());
+        float front=sin(a);
+        float orbit=smoothstep(.18+.17*seed,.65+.16*seed,Q);
+        float eject=smoothstep(0.,.236,AGE);
+        float size=orbit*(1.-smoothstep(.016,.244,AGE)+sat(corona())*.87);
+        vec3 f=position;
+        f.xy=rot(ang+.42*front+side*spin*2.)*f.xy;
+        f.xz=rot(.71*front+seed+spin)*f.xz;
+        vec2 xy=rot(ang)*vec2(radius*cos(a),-(.22+.07*force.z)*front);
+        xy.y-=.078;
+        xy*=1.+eject*(act==4. ? .02 : .17);
+        p=vec3(xy,.823*front)+f*size*(.83+.46*front+.31*corona());
+        fade=sat(size*1.6);
+        freeFlight=1.;
+    } else if(type>=3.) {
         float loft=view.w==0.?0.:smoothstep(.22+.28*seed,.81+seed*.17,Q);
         float drift=.012*sin(PHASE*2.+seed*43.);
         float turn=loft*(.18+seed*2.4);
@@ -231,9 +262,23 @@ void main(){
     }
     if(type<3.5) {
         float lock=1.-freeFlight;
-        p.xy=rot(-side*(GAP*.114+OPEN*.082)*lock)*p.xy;
-        p.x+=side*GAP*(.99+.21*p.y)*lock;
-        p.y+=side*(-GAP*.429+.008*Q)*lock;
+        p.y+=side*.12*thunder();
+    p.xy=rot(.105*side*thunder())*p.xy;
+    float gap=GAP-.058*thunder()+.053*cutOpen()-.128*mantle()+.035*corona();
+        p.xy=rot(-side*(gap*.145+OPEN*.092)*lock)*p.xy;
+        p.x+=side*gap*(.99+.21*p.y)*lock;
+        p.y+=side*(-gap*.54+.008*Q)*lock;
+        if (layered() && type<3.) {
+            float level=slab;
+            vec3 center=vec3(.02,.39*level,.14);
+            vec3 axis=p-center;
+            axis.xz=rot((level*.175+.07)*mantle()+(level*.48+side*.35)*corona())*axis.xz;
+            axis.xy=rot((.08-level*level*.21)*mantle()+(.13*side+.27*level)*corona())*axis.xy;
+            p=center+axis;
+            p.y+=level*(.193*mantle()+.166*corona())-.065*OPEN;
+            p.x+=(level==0. ? .189:-.099)*mantle()-.12*level*corona();
+            p.z+=level*level*.106*mantle()+.14*level*side*corona();
+        }
     }
     p=camera(p);
     p.y+=freeFlight*(-.015-RISE);
@@ -259,6 +304,14 @@ flat in vec3 meta;
 out vec4 color;
 void main() {
     float side=meta.x, type=meta.y;
+    // Clip on inclined, jagged geological bedding planes. The underside
+    // and tip move independently; the material coordinates never slide.
+    float bed=local.y-.228*local.x+.041*local.z
+        +.025*sin(16.*local.x+local.z*17.)+.016*sin(local.x*51.+local.z*3.);
+    if(layered() && type<3.) {
+        float level=bed>.167 ? 1. : (bed<-.216 ? -1. : 0.);
+        if(level!=slab) discard;
+    }
     vec2 uv=surface.xy;
     vec3 v=normalize(vec3(0.,0.,8.5)-P);
     vec3 n=normalize(cross(dFdx(P),dFdy(P)));
@@ -279,6 +332,8 @@ void main() {
     rock+=vec3(.82,.918,1.)*(pow(glint,23.)*.28+pow(glint,99.)*.64)*bright*ao;
     rock+=vec3(.21,.28,.36)*edge*sun*bright*.82*ao;
     rock+=vec3(.217,.08,.026)*pow(sat(dot(n,fill)),2.5)*ao*(.22+.91*bright)*smoothstep(-.32,.54,P.x);
+    rock*=vec3(1.16,1.21,1.29);
+    rock+=vec3(.08,.112,.162)*pow(sun,3.)*bright;
     vec3 e=plasma(Q+.27*HOT);
     float y=local.y;
     float power=energize(y);
@@ -325,6 +380,32 @@ void main() {
             rock=rock*.82+e*sideLight*((.268+.92*HOT)*lip+.026*edge+.002);
         }
         if(type>3.5) rock=rock*.62+e*(.018+1.01*pow(meta.z,6.)+sheen*.65)*surface.w*surface.w;
+    }
+    if(type<3.) {
+        // Suppress ambient light at the moment of compression.
+        rock*=1.-.57*PRESS;
+        float facet=pow(.29+.71*bump.z,2.)*(.62+1.22*dust.z);
+        float fracture=exp(-uv.x*12.);
+        if(type<1.5) {
+            float rim=type<.5 ? fracture : .71;
+            rock+=vec3(1.95,.622,.068)*cutOpen()*rim*facet;
+    rock+=vec3(.21,.18,1.39)*thunder()*(rim*facet+.61*fracture);
+            rock+=vec3(1.,.87,.53)*pow(rim,4.)*.57*HOT;
+        }
+        if(layered()) {
+            float lip=min(abs(bed-.167),abs(bed+.216));
+            float ridge=exp(-lip*(17.+9.*bump.b));
+            float edgeFire=ridge*(.19+facet)+2.38*exp(-lip*114.);
+            rock+=vec3(2.7,.33,.009)*mantle()*edgeFire;
+            rock+=vec3(1.61,.84,.23)*mantle()*pow(ridge,5.);
+            rock+=vec3(.16,1.18,2.)*corona()*edgeFire;
+        }
+    }
+    if(type>4.5) {
+        float sunEdge=pow(sat(dot(n,normalize(vec3(.5,-.89,.116)))),2.);
+        float silver=pow(sat(dot(n,normalize(vec3(-.45,.91,.22)))),3.);
+        rock=vec3(.01,.016,.026)+vec3(.56,.72,.94)*silver
+            +vec3(2.,.83,.085)*sunEdge*(.58+meta.z*.85);
     }
     float dt=hammer.w;
     vec2 off=local.xy-hammer.yz;

@@ -5,3 +5,4 @@ pub mod fx;
 pub mod gpu;
 pub mod guard;
 pub mod input;
+mod music;

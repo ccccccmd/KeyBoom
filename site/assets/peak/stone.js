@@ -32,7 +32,7 @@ const beats = [
 // most one more burst. No key, text or input target is part of this state.
 const SHOT = RELEASE_DELAY + RELEASE_TAIL;
 function rhythm() {
-  return { last: -Infinity, full: -Infinity, queued: -Infinity, count: 0, contacts: [] };
+  return { last: -Infinity, full: -Infinity, queued: -Infinity, count: 0, round: 0, act: 0, queuedAct: 0, contacts: [] };
 }
 function decay(count, age) {
   return count * (1 - smooth(DECAY_START, DECAY_END, age));
@@ -41,13 +41,24 @@ function burstAt(state, time) {
   return state.queued > state.full && time >= state.queued ? state.queued : state.full;
 }
 function strikePeak(state, at) {
+  if (at - state.last >= DECAY_END) state.round = 0;
+  if (state.queued > state.full && at >= state.queued) state.act = state.queuedAct;
   state.count = Math.ceil(decay(state.count, at - state.last)) + 1;
   state.last = at;
   state.full = burstAt(state, at);
   const id = state.count;
   if (id === NEEDED) {
-    if (at >= state.full + SHOT) state.full = at;
-    else state.queued = state.full + SHOT;
+    // One pending release at most. Do not mutate the current shot when
+    // the next bank fills earlier than the landing.
+    const act = state.round + 1;
+    if (at >= state.full + SHOT) {
+      state.full = at;
+      state.act = act;
+    } else if (state.queued <= state.full) {
+      state.queued = state.full + SHOT;
+      state.queuedAct = act;
+    }
+    state.round = (state.round + 1) % 4;
     state.count = 0;
   }
   while (state.contacts.length &&
@@ -72,7 +83,9 @@ function dynamics(time, taps = beats, bake = false) {
   const latest = time - state.last,
     full = burstAt(state, time),
     releasing = time < full + SHOT,
-    snap = releasing ? time - full - RELEASE_DELAY : -8;
+    act = releasing ? (state.queued > state.full && time >= state.queued ? state.queuedAct : state.act) : 0,
+    delay = act === 4 ? 0.1 : RELEASE_DELAY,
+    snap = releasing ? time - full - delay : -8;
   let sum = decay(state.count, latest),
     strike = 0,
     push = 0,
@@ -98,7 +111,7 @@ function dynamics(time, taps = beats, bake = false) {
   const q = releasing ? lerp(next, 1, rest) : next;
   // Four frames of compression, ballistic separation, a brief hang and
   // accelerating closure. The two banks meet before the last sparks fall.
-  const clamp = smooth(-RELEASE_DELAY, -0.009, snap) * (1 - smooth(0, 0.046, snap));
+  const clamp = smooth(-delay, -0.009, snap) * (1 - smooth(0, 0.046, snap));
   const flight = sat(snap / 0.146);
   const fall = pow(sat((snap - 0.224) / 0.151), 2.4);
   const opening = (1 - pow(1 - flight, 3.25)) * (1 - fall);
@@ -120,6 +133,7 @@ function dynamics(time, taps = beats, bake = false) {
   const t = sin(tau);
   const yaw = 0.038 * t - 0.029 * q + 0.034 * opening;
   return {
+    act,
     time, q, n, heat, lift, gap, yaw, snap, opening: fire, clamp, push, hits,
     ripple: Math.min(1.55, strike),
     speed: sat((speed - 1) / 1.4),
@@ -217,7 +231,8 @@ function stoneData() {
     rim = 5;
   const rubble = 173,
     splinters = 86,
-    pieces = rubble + splinters;
+    satellites = 22,
+    pieces = rubble + splinters + satellites;
   const columns = nx + cliff + rim;
   const maxVertices = 2 * (ny + 1) * (columns + 3) + pieces * (2 * 7 + 2);
   const maxTriangles = 2 * ny * columns * 2 + pieces * 7 * 4;
@@ -429,6 +444,13 @@ function stoneData() {
       4,
       side,
     );
+  }
+  // Independent polyhedra on a tilted orbit. Preserve the original
+  // geological seed sequence so the contour and contact points stay put.
+  for (let i = 0; i < satellites; ++i) {
+    const phase = (i + 0.52 * R()) / satellites;
+    const size = i % 5 === 0 ? 0.063 : 0.012 + 0.029 * R();
+    addShard([0, 0, 0], size, 1.45 + R(), -1.22, [phase, R(), R()], R(), 5, i % 2 ? 1 : -1);
   }
   // Average geometric normals on the large crags only. Fragments retain
   // sharp silhouettes, including the facets around the fracture.

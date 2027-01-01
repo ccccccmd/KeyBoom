@@ -3,7 +3,7 @@
 // Local effects only. The ordinary desktop build has no benchmark entry points.
 #[cfg(feature = "diagnostics")]
 use keyboom::bench;
-use keyboom::{engine, fx::Theme, guard::Session};
+use keyboom::{engine, guard::Session};
 use std::{cell::Cell, mem::size_of, thread};
 use windows::{
     core::{w, Result, HSTRING},
@@ -17,10 +17,16 @@ use windows::{
 };
 
 mod fields;
+mod language;
+mod options;
+use language::Language;
+use options::Options;
 mod panel;
 mod tray;
 const END: u32 = WM_APP + 10;
 const FAILED: u32 = WM_APP + 11;
+const AUDIO_FAILED: u32 = WM_APP + 18;
+const TOGGLE_LANGUAGE: u32 = WM_APP + 19;
 const DISPLAY_RESET: u32 = WM_APP + 12;
 const HOTKEY: i32 = 0x4b42;
 const AUTO_KEY: i32 = 0x4b43;
@@ -42,9 +48,20 @@ enum Auto {
     Blocked,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Music {
+    Off,
+    On,
+    Failed,
+}
+
 #[derive(Clone, Copy)]
 struct Panel {
-    theme: Theme,
+    settings: bool,
+    prefs: Options,
+    unsaved: bool,
+    language: Language,
+    music: Music,
     corner: Corner,
     shortcut: Shortcut,
     auto: Auto,
@@ -53,7 +70,11 @@ struct Panel {
 
 impl Panel {
     const DEFAULT: Self = Self {
-        theme: Theme::Peak,
+        settings: false,
+        prefs: Options::DEFAULT,
+        unsaved: false,
+        language: Language::Zh,
+        music: Music::Off,
         corner: Corner::TopRight,
         shortcut: Shortcut::Local,
         auto: Auto::Off,
@@ -78,26 +99,25 @@ impl Corner {
             Self::TopLeft => Self::TopRight,
         }
     }
-    fn label(self) -> &'static str {
+    fn label(self, lang: Language) -> &'static str {
         match self {
-            Self::TopRight => "右上角",
-            Self::BottomRight => "右下角",
-            Self::BottomLeft => "左下角",
-            Self::TopLeft => "左上角",
+            Self::TopRight => lang.pick("右上角", "Top right"),
+            Self::BottomRight => lang.pick("右下角", "Bottom right"),
+            Self::BottomLeft => lang.pick("左下角", "Bottom left"),
+            Self::TopLeft => lang.pick("左上角", "Top left"),
         }
     }
 }
 
 // Only the actual corner is allocated and composed. Preserve 4:3 and keep
 // clear of the top window controls and bottom taskbar on typical desktops.
-fn layer_bounds(screen: RECT, theme: Theme, corner: Corner, dpi: u32) -> RECT {
-    if theme != Theme::Peak {
-        return screen;
-    }
+fn layer_bounds(screen: RECT, corner: Corner, dpi: u32, percent: u8) -> RECT {
     let scale = |n: i32| (n * dpi.clamp(96, 192) as i32 + 48) / 96;
     let width = screen.right - screen.left;
     let height = screen.bottom - screen.top;
-    let unit = scale(60).min(width / 4).min(height / 3);
+    let unit = scale(60 * i32::from(percent) / 100)
+        .min(width / 4)
+        .min(height / 3);
     let (w, h) = (unit * 4, unit * 3);
     let x = scale(16).min((width - w) / 2);
     let y = scale(52).min((height - h) / 2);
@@ -137,7 +157,7 @@ unsafe extern "system" fn controller(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> L
         panel::release_art();
     }
     panel::mouse(h, m, l);
-    if tray::message(h, m, w, l, PANEL.get().auto == Auto::Active) {
+    if tray::message(h, m, w, l, PANEL.get()) {
         return LRESULT(0);
     }
     match m {
@@ -211,48 +231,42 @@ unsafe fn register(h: HWND) -> Shortcut {
 
 #[derive(Clone, Copy)]
 enum Action {
+    Settings,
+    Choose(usize, u8),
+    Defaults,
     Global,
-    Switch(Theme),
+    ChangeLanguage,
+    Rhythm,
+    AudioFailure,
     MovePeak,
     Tap,
     Toggle,
     Play,
+    Showcase,
     Stop,
     Ignore,
 }
-fn adjacent(t: Theme, forward: bool) -> Theme {
-    match (t, forward) {
-        (Theme::Peak, true) | (Theme::Blade, false) => Theme::Storm,
-        (Theme::Storm, true) | (Theme::Peak, false) => Theme::Blade,
-        (Theme::Blade, true) | (Theme::Storm, false) => Theme::Peak,
-    }
-}
-
 // Let Windows match the fixed UI commands. No application code looks up
 // ordinary character keys, converts them to text or polls modifier states.
 struct Accelerators(HACCEL);
 impl Accelerators {
-    const STORM: u16 = 1;
-    const BLADE: u16 = 2;
     const PREVIEW: u16 = 3;
     const SCOPE: u16 = 4;
-    const PEAK: u16 = 5;
     const CORNER: u16 = 6;
-    const PREV: u16 = 7;
-    const NEXT: u16 = 8;
     const STOP: u16 = 9;
     const TAP: u16 = 10;
+    const MUSIC: u16 = 11;
+    const SHOWCASE: u16 = 12;
+    const SETTINGS: u16 = 13;
 
     fn new() -> Result<Self> {
         let entries = [
-            (VK_F1, Self::STORM),
-            (VK_F2, Self::BLADE),
             (VK_F3, Self::PREVIEW),
             (VK_F4, Self::SCOPE),
-            (VK_F5, Self::PEAK),
             (VK_F6, Self::CORNER),
-            (VK_LEFT, Self::PREV),
-            (VK_RIGHT, Self::NEXT),
+            (VK_F7, Self::SHOWCASE),
+            (VK_F8, Self::MUSIC),
+            (VK_F9, Self::SETTINGS),
             (VK_ESCAPE, Self::STOP),
             (VK_RETURN, Self::TAP),
             (VK_SPACE, Self::TAP),
@@ -282,29 +296,32 @@ unsafe fn command(msg: &MSG, status: Panel) -> Action {
     use Action::*;
     match msg.message {
         TOGGLE_AUTO => Global,
+        TOGGLE_LANGUAGE => ChangeLanguage,
+        AUDIO_FAILED => AudioFailure,
         WM_HOTKEY if msg.wParam.0 == AUTO_KEY as usize && status.shortcut_ok => Global,
         WM_HOTKEY if msg.wParam.0 == HOTKEY as usize && status.shortcut == Shortcut::Global => Play,
         PANEL_COMMAND => match msg.wParam.0 as u16 {
-            Accelerators::STORM => Switch(Theme::Storm),
-            Accelerators::BLADE => Switch(Theme::Blade),
             Accelerators::PREVIEW if status.shortcut != Shortcut::Global => Play,
             Accelerators::SCOPE => Toggle,
-            Accelerators::PEAK => Switch(Theme::Peak),
-            Accelerators::CORNER if status.theme == Theme::Peak => MovePeak,
-            Accelerators::PREV => Switch(adjacent(status.theme, false)),
-            Accelerators::NEXT => Switch(adjacent(status.theme, true)),
+            Accelerators::CORNER => MovePeak,
+            Accelerators::SETTINGS => Settings,
+            Accelerators::SHOWCASE => Showcase,
+            Accelerators::MUSIC => Rhythm,
             Accelerators::STOP => Stop,
-            Accelerators::TAP if status.theme == Theme::Peak => Tap,
-            Accelerators::TAP => Play,
+            Accelerators::TAP => Tap,
             _ => Ignore,
         },
-        WM_KEYDOWN if msg.lParam.0 & (1 << 30) == 0 && status.theme == Theme::Peak => Tap,
+        WM_KEYDOWN if msg.lParam.0 & (1 << 30) == 0 => Tap,
         WM_LBUTTONDOWN => match panel::point(msg.hwnd, msg.lParam, false) {
+            panel::Spot::Settings => Settings,
+            panel::Spot::Choose(row, col) => Choose(row, col),
+            panel::Spot::Defaults => Defaults,
+            panel::Spot::Language => ChangeLanguage,
             panel::Spot::Shortcut => Toggle,
-            panel::Spot::Prev => Switch(adjacent(status.theme, false)),
-            panel::Spot::Next => Switch(adjacent(status.theme, true)),
-            panel::Spot::Corner if status.theme == Theme::Peak => MovePeak,
+            panel::Spot::Music => Rhythm,
+            panel::Spot::Corner => MovePeak,
             panel::Spot::Preview => Play,
+            panel::Spot::Showcase => Showcase,
             panel::Spot::Global => Global,
             _ => Ignore,
         },
@@ -318,7 +335,18 @@ fn background_notification(source: WPARAM, state: Auto, benchmark: bool) -> bool
     !benchmark && state == Auto::Active && source.0 == RIM_INPUTSINK as usize
 }
 
-unsafe fn run(benchmark: bool, quick: bool, load: bool) -> Result<i32> {
+fn panel_title(language: Language, benchmark: bool) -> windows::core::PCWSTR {
+    if benchmark {
+        language.pick(
+            w!("KeyBoom · 桌面合成测试"),
+            w!("KeyBoom · Desktop benchmark"),
+        )
+    } else {
+        language.pick(w!("KeyBoom · 桌面特效"), w!("KeyBoom · Desktop effects"))
+    }
+}
+
+unsafe fn run(benchmark: bool, quick: bool, load: bool, language: Language) -> Result<i32> {
     let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     let instance = HINSTANCE(GetModuleHandleW(None)?.0);
     let control = w!("KeyBoomDesktopPanel");
@@ -342,14 +370,25 @@ unsafe fn run(benchmark: bool, quick: bool, load: bool) -> Result<i32> {
     }
     let area = display()?;
     let dpi = GetDpiForSystem();
+    #[cfg(feature = "diagnostics")]
     let peak_soak = benchmark && std::env::args().any(|v| v == "--peak-soak");
-    let peak_bench = peak_soak || (benchmark && std::env::args().any(|v| v == "--peak-bench"));
-    let theme = if !benchmark || peak_bench {
-        Theme::Peak
+    #[cfg(feature = "diagnostics")]
+    let music_bench = benchmark
+        && std::env::args().any(|v| matches!(v.as_str(), "--music-bench" | "--music-quick"));
+    #[cfg(feature = "diagnostics")]
+    let peak_bench =
+        peak_soak || music_bench || (benchmark && std::env::args().any(|v| v == "--peak-bench"));
+    let prefs = if benchmark {
+        Options::DEFAULT
     } else {
-        Theme::Storm
+        Options::load()
     };
-    let mut surface_area = layer_bounds(area, theme, Corner::TopRight, dpi);
+    let mut surface_area = layer_bounds(area, Corner::TopRight, dpi, prefs.value(0));
+    #[cfg(feature = "diagnostics")]
+    if benchmark && !peak_bench {
+        // Keep historical full-canvas workloads reproducible in the lab only.
+        surface_area = area;
+    }
     let overlay = CreateWindowExW(
         WS_EX_LAYERED
             | WS_EX_NOACTIVATE
@@ -383,11 +422,7 @@ unsafe fn run(benchmark: bool, quick: bool, load: bool) -> Result<i32> {
     let h = CreateWindowExW(
         WINDOW_EX_STYLE::default(),
         control,
-        if benchmark {
-            w!("KeyBoom · 桌面合成测试")
-        } else {
-            w!("KeyBoom · 全局模式")
-        },
+        panel_title(language, benchmark),
         style,
         area.left + (area.right - area.left - width) / 2,
         area.top + (area.bottom - area.top - height).max(0) / 9,
@@ -407,7 +442,11 @@ unsafe fn run(benchmark: bool, quick: bool, load: bool) -> Result<i32> {
     );
     let accelerators = Accelerators::new()?;
     let mut status = Panel {
-        theme,
+        settings: false,
+        prefs,
+        unsaved: false,
+        language,
+        music: Music::Off,
         corner: Corner::TopRight,
         auto: Auto::Off,
         shortcut_ok: !benchmark
@@ -428,7 +467,7 @@ unsafe fn run(benchmark: bool, quick: bool, load: bool) -> Result<i32> {
     let mut tray_icon = if benchmark {
         None
     } else {
-        tray::Tray::install(h)
+        tray::Tray::install(h, status)
     };
     let _ = ShowWindow(
         h,
@@ -441,6 +480,9 @@ unsafe fn run(benchmark: bool, quick: bool, load: bool) -> Result<i32> {
         },
     );
     let (pipe, renderer) = engine::channel();
+    if prefs != Options::DEFAULT && !pipe.tune_peak(prefs.value(1), prefs.value(2)) {
+        return Ok(1);
+    }
     let composition = benchmark && std::env::args().any(|v| v == "--composition-bench");
     #[cfg(feature = "diagnostics")]
     let residency = std::env::args().any(|v| v == "--residency-bench");
@@ -485,7 +527,7 @@ unsafe fn run(benchmark: bool, quick: bool, load: bool) -> Result<i32> {
         if load && !residency && !pipe.enable() {
             return Ok(1);
         }
-        if peak_soak {
+        if peak_soak || music_bench {
             // Exercise the actual panel decoder, fonts and bitmap cache
             // once, like opening and minimizing, without showing the UI.
             let mut rc = RECT::default();
@@ -497,7 +539,9 @@ unsafe fn run(benchmark: bool, quick: bool, load: bool) -> Result<i32> {
         }
         let tx = pipe.clone();
         thread::spawn(move || {
-            let failed = if peak_bench {
+            let failed = if music_bench {
+                bench::music_load(tx, quick)
+            } else if peak_bench {
                 bench::peak_load(tx, peak_soak)
             } else if composition {
                 bench::composition(tx)
@@ -519,7 +563,7 @@ unsafe fn run(benchmark: bool, quick: bool, load: bool) -> Result<i32> {
     let mut msg = MSG::default();
     let mut code = 0;
     let mut place = |p: Panel| -> Result<()> {
-        let next = layer_bounds(display()?, p.theme, p.corner, dpi);
+        let next = layer_bounds(display()?, p.corner, dpi, p.prefs.value(0));
         if next != surface_area {
             let _ = ShowWindow(overlay, SW_HIDE);
             SetWindowPos(
@@ -539,10 +583,11 @@ unsafe fn run(benchmark: bool, quick: bool, load: bool) -> Result<i32> {
         }
         Ok(())
     };
+    let mut audio_session = 0usize;
     while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
         if msg.hwnd == h {
             if msg.message == tray::REFRESH && !benchmark {
-                tray::refresh(h, &mut tray_icon, status.auto == Auto::Active);
+                tray::refresh(h, &mut tray_icon, status);
                 continue;
             }
             if msg.message == WM_INPUT {
@@ -550,7 +595,7 @@ unsafe fn run(benchmark: bool, quick: bool, load: bool) -> Result<i32> {
                 // handle to any application handler, logger or renderer.
                 if background_notification(msg.wParam, status.auto, benchmark) {
                     if let Some(s) = &mut session {
-                        s.notify_activity(&pipe, status.theme, || place(status))?;
+                        s.notify_activity(&pipe, || place(status))?;
                     }
                 }
                 DefWindowProcW(h, msg.message, msg.wParam, msg.lParam);
@@ -562,7 +607,7 @@ unsafe fn run(benchmark: bool, quick: bool, load: bool) -> Result<i32> {
                     let _ = ShowWindow(overlay, SW_HIDE);
                     let _ = MessageBoxW(
                         h,
-                        w!("透明画布创建或绘制失败。请确认 D3D11 与桌面合成可用。"),
+                        status.language.pick(w!("无法绘制特效。请检查 D3D11 和桌面合成是否可用。"),w!("KeyBoom could not draw the effect. Check that Direct3D 11 and desktop composition are available.")),
                         w!("KeyBoom"),
                         MB_OK | MB_ICONERROR,
                     );
@@ -605,6 +650,62 @@ unsafe fn run(benchmark: bool, quick: bool, load: bool) -> Result<i32> {
                             }
                         };
                     }
+                    Action::ChangeLanguage => {
+                        status.language = status.language.other();
+                        status.language.remember();
+                        let _ = SetWindowTextW(h, panel_title(status.language, false));
+                    }
+                    Action::Settings => status.settings = !status.settings,
+                    Action::Choose(..) | Action::Defaults => {
+                        let old = status.prefs;
+                        if let Action::Choose(row, col) = action {
+                            status.prefs.0[row] = col;
+                        } else {
+                            status.prefs = Options::DEFAULT;
+                        }
+                        if old != status.prefs || status.unsaved {
+                            let prefs = status.prefs;
+                            if old.value(0) != prefs.value(0) {
+                                pipe.clear();
+                                place(status)?;
+                            }
+                            if !pipe.tune_peak(prefs.value(1), prefs.value(2)) {
+                                code = 1;
+                                break;
+                            }
+                            pipe.volume(prefs.value(3));
+                            status.unsaved = prefs.save().is_err();
+                        }
+                    }
+                    Action::Rhythm => {
+                        audio_session = audio_session.wrapping_add(1);
+                        let session_id = audio_session;
+                        let enabled = status.music != Music::On;
+                        let started = pipe.music(enabled, move || {
+                            let _ = PostMessageW(
+                                HWND(parent as _),
+                                AUDIO_FAILED,
+                                WPARAM(session_id),
+                                LPARAM(0),
+                            );
+                        });
+                        if started && enabled {
+                            pipe.volume(status.prefs.value(3));
+                        }
+                        status.music = if !enabled {
+                            Music::Off
+                        } else if started {
+                            Music::On
+                        } else {
+                            Music::Failed
+                        };
+                    }
+                    Action::AudioFailure => {
+                        if msg.wParam.0 == audio_session && status.music == Music::On {
+                            status.music = Music::Failed;
+                            let _ = pipe.music(false, || {});
+                        }
+                    }
                     Action::Toggle => {
                         status.shortcut = if status.shortcut == Shortcut::Global {
                             UnregisterHotKey(h, HOTKEY)?;
@@ -612,14 +713,6 @@ unsafe fn run(benchmark: bool, quick: bool, load: bool) -> Result<i32> {
                         } else {
                             register(h)
                         };
-                    }
-                    Action::Switch(theme) => {
-                        pipe.clear();
-                        status.theme = theme;
-                        place(status)?;
-                        if let Some(s) = &mut session {
-                            s.reset(false);
-                        }
                     }
                     Action::MovePeak => {
                         status.corner = status.corner.next();
@@ -631,16 +724,22 @@ unsafe fn run(benchmark: bool, quick: bool, load: bool) -> Result<i32> {
                         let _ = pipe.tap_peak();
                     }
                     Action::Stop => {
+                        status.settings = false;
                         session = None;
                         status.auto = Auto::Off;
                         pipe.clear();
                     }
-                    Action::Play => {
+                    Action::Play | Action::Showcase => {
                         if let Some(s) = &mut session {
                             s.reset(msg.message == WM_HOTKEY);
                         }
                         place(status)?;
-                        if !pipe.play(status.theme) {
+                        let started = if matches!(action, Action::Showcase) {
+                            pipe.showcase()
+                        } else {
+                            pipe.preview()
+                        };
+                        if !started {
                             code = 1;
                             break;
                         }
@@ -648,13 +747,17 @@ unsafe fn run(benchmark: bool, quick: bool, load: bool) -> Result<i32> {
                     Action::Ignore => (),
                 }
                 let old = PANEL.get();
-                if old.theme != status.theme
+                if old.settings != status.settings
+                    || old.prefs != status.prefs
+                    || old.unsaved != status.unsaved
+                    || old.language != status.language
+                    || old.music != status.music
                     || old.corner != status.corner
                     || old.shortcut != status.shortcut
                     || old.auto != status.auto
                 {
                     PANEL.set(status);
-                    tray::refresh(h, &mut tray_icon, status.auto == Auto::Active);
+                    tray::refresh(h, &mut tray_icon, status);
                     let _ = InvalidateRect(h, None, false);
                 }
             }
@@ -674,13 +777,16 @@ unsafe fn run(benchmark: bool, quick: bool, load: bool) -> Result<i32> {
 }
 #[cfg(feature = "diagnostics")]
 fn diagnostic_flags() -> (bool, bool, bool) {
-    let quick = std::env::args().any(|v| matches!(v.as_str(), "--quick" | "--idle-quick"));
+    let quick = std::env::args()
+        .any(|v| matches!(v.as_str(), "--quick" | "--idle-quick" | "--music-quick"));
     let load = std::env::args().any(|v| {
         matches!(
             v.as_str(),
             "--global-load"
                 | "--peak-bench"
                 | "--peak-soak"
+                | "--music-bench"
+                | "--music-quick"
                 | "--idle-bench"
                 | "--idle-quick"
                 | "--composition-bench"
@@ -692,8 +798,13 @@ fn diagnostic_flags() -> (bool, bool, bool) {
 }
 
 fn main() {
+    let language = Language::load();
+    PANEL.set(Panel {
+        language,
+        ..Panel::DEFAULT
+    });
     if std::env::args().any(|v| v == "--fields") {
-        std::process::exit(i32::from(fields::run().is_err()));
+        std::process::exit(i32::from(fields::run(language).is_err()));
     }
     #[cfg(feature = "diagnostics")]
     let (bench, quick, load) = diagnostic_flags();
@@ -701,11 +812,17 @@ fn main() {
     let (bench, quick, load) = (false, false, false);
     unsafe {
         let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-        let exit = run(bench, quick, load).unwrap_or_else(|err| {
+        let exit = run(bench, quick, load, language).unwrap_or_else(|err| {
             if !bench {
                 let _ = MessageBoxW(
                     None,
-                    &HSTRING::from(err.to_string()),
+                    &HSTRING::from(format!(
+                        "{}\n{err}",
+                        PANEL
+                            .get()
+                            .language
+                            .pick("KeyBoom 启动或运行出错。", "KeyBoom encountered an error.")
+                    )),
                     w!("KeyBoom"),
                     MB_OK | MB_ICONERROR,
                 );
@@ -753,6 +870,9 @@ mod tests {
             let table = Accelerators::new().expect("create application accelerators");
             for (key, expected) in [
                 (VK_F6, Accelerators::CORNER),
+                (VK_F7, Accelerators::SHOWCASE),
+                (VK_F8, Accelerators::MUSIC),
+                (VK_F9, Accelerators::SETTINGS),
                 (VK_ESCAPE, Accelerators::STOP),
                 (VK_RETURN, Accelerators::TAP),
                 (VK_SPACE, Accelerators::TAP),
@@ -804,16 +924,13 @@ mod tests {
         };
         unsafe {
             assert!(matches!(command(&activate, status), Action::Tap));
-            assert!(matches!(
-                command(
-                    &activate,
-                    Panel {
-                        theme: Theme::Blade,
-                        ..status
-                    }
-                ),
-                Action::Play
-            ));
+            for retired in [1, 2, 5, 7, 8] {
+                let msg = MSG {
+                    wParam: WPARAM(retired),
+                    ..activate
+                };
+                assert!(matches!(command(&msg, status), Action::Ignore));
+            }
         }
     }
 
@@ -827,7 +944,7 @@ mod tests {
         };
         let mut corner = Corner::TopRight;
         for _ in 0..4 {
-            let area = layer_bounds(screen, Theme::Peak, corner, 96);
+            let area = layer_bounds(screen, corner, 96, 100);
             assert_eq!(size(area), (240, 180));
             assert!(
                 area.left >= screen.left
@@ -835,15 +952,23 @@ mod tests {
                     && area.top >= screen.top
                     && area.bottom <= screen.bottom
             );
-            assert_eq!(layer_bounds(screen, Theme::Blade, corner, 96), screen);
             corner = corner.next();
         }
         assert_eq!(corner, Corner::TopRight);
-        for t in [Theme::Peak, Theme::Storm, Theme::Blade] {
-            assert_eq!(adjacent(adjacent(t, true), false), t);
-        }
     }
 
+    #[test]
+    fn music_is_opt_in() {
+        assert!(Panel::DEFAULT.music == Music::Off);
+        let msg = MSG {
+            message: PANEL_COMMAND,
+            wParam: WPARAM(Accelerators::MUSIC as usize),
+            ..Default::default()
+        };
+        unsafe {
+            assert!(matches!(command(&msg, Panel::DEFAULT), Action::Rhythm));
+        }
+    }
     #[test]
     fn only_opted_in_background_activity_reaches_the_renderer() {
         let notice = WPARAM(RIM_INPUTSINK as usize);
