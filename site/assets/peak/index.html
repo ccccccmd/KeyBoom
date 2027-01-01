@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="{{lang}}">
+  <head>
+    <meta name="robots" content="noindex">
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="referrer" content="no-referrer" />
+    <title>{{peak}} · KeyBoom</title>
+    <link rel="stylesheet" href="trial.css" />
+  </head>
+  <body>
+    <template id="labels" data-prose="{{prose}}" data-pause="{{pauseDemo}}" data-resume="{{resumeDemo}}"
+      data-play="{{playDemo}}" data-live="{{live}}" data-try="{{tryNow}}" data-type="{{typeNow}}"
+      data-light="{{light}}" data-dark="{{dark}}" data-mute="{{soundOff}}" data-enable="{{soundOn}}"
+      data-unavailable="{{noSound}}" data-goal="{{goal}}" data-simple="{{simpleGoal}}" data-error="{{fail}}"></template>
+    <header>
+      <div class="cluster">
+        <div class="logo">
+          <img src="../keyboom.svg" alt="KeyBoom" width="126" height="22" />
+        </div>
+        <h1>{{peak}}</h1>
+      </div>
+      <div class="cluster">
+        <div id="screenSettings" class="cluster">
+          <span id="measure">240 × 180 px</span>
+          <button id="paper" aria-label="{{paperTheme}}">{{dark}}</button>
+          <select id="position" aria-label="{{pick}}">
+            <option value="tr">{{tr}}</option>
+            <option value="tl">{{tl}}</option>
+            <option value="br">{{br}}</option>
+            <option value="bl">{{bl}}</option>
+          </select>
+        </div>
+        <div class="modes" role="group" aria-label="{{size}}">
+          <button id="big" aria-pressed="true">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6" /></svg>
+            {{big}}
+          </button>
+          <button id="small" aria-pressed="false">
+            <svg class="icon" viewBox="0 0 24 24">
+              <rect x="2" y="3" width="20" height="14" rx="2" />
+              <path d="M12 17v4M8 21h8M15 7h3v2" />
+            </svg>
+            {{small}}
+          </button>
+        </div>
+      </div>
+    </header>
+    <main id="stage">
+      <div id="frame" aria-hidden="true">
+        <div class="paperHead">
+          <svg class="icon" viewBox="0 0 24 24">
+            <path d="M5 3h10l4 4v14H5zM14 3v6h5M8 13h8m-8 4h6" />
+          </svg>
+          {{journal}}
+          <i></i>
+          <span class="journal">{{hike}}</span>
+          <span>{{sample}}</span>
+        </div>
+        <article>
+          <h2>{{dawn}}</h2>
+          <p>{{intro}}</p>
+          <p>
+            {{ridge}}
+          </p>
+          <p>{{end}}</p>
+          <p><span id="prose"></span></p>
+        </article>
+      </div>
+      <canvas id="art" aria-label="{{art}}"></canvas>
+      <div id="still" hidden>
+        <svg viewBox="0 0 428 264" role="img" aria-label="{{simple}}">
+          <path
+            fill="#A3ADB8"
+            d="M0,264 L107,115 147,95 223,0 258,36 224,144 260,176 191,264Z M242,264 L290,180 258,137 270,54 316,126 354,146 428,264Z"
+          />
+          <path
+            id="fissure"
+            d="M215 264 L275 178 L241 141 L264 45"
+            fill="none"
+            pathLength="1"
+            stroke-width="10"
+            stroke-linejoin="bevel"
+          />
+          <defs>
+            <clipPath id="disc"><circle cx="351" cy="69" r="31" /></clipPath>
+          </defs>
+          <circle fill="#ff3b19" cx="351" cy="69" r="31" />
+          <circle id="eclipse" fill="#121720" cx="416" cy="38" r="29" clip-path="url(#disc)" />
+          <circle id="rim" fill="none" stroke="#ffb141" stroke-width="3" opacity="0" cx="351" cy="69" r="31" />
+        </svg>
+      </div>
+      <p id="hint" hidden>
+        <span id="desk-tip">{{typeTip}}</span>
+        <span id="phone-tip">{{tapTip}}</span>
+        <span id="goal">{{goal}}</span>
+      </p>
+      <noscript>{{requires}}</noscript>
+      <div id="loading" role="status">{{loading}}</div>
+    </main>
+    <footer>
+      <input
+        type="range"
+        min="0"
+        max="7.6"
+        step="0.01"
+        value="0"
+        id="seek"
+        aria-label="{{seek}}"
+      />
+      <div id="player">
+        <button id="watch" aria-label="{{watch}}"></button>
+        <button id="again" aria-label="{{again}}" title="{{again}}">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2.2 8.1M3 3v7h7" /></svg>
+        </button>
+        <button id="sound" aria-label="{{soundOn}}" title="{{soundOn}}" aria-pressed="false">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 9H7L12 5V19L7 15H3Z" />
+            <path id="mute" d="M16 10l5 5m0-5l-5 5" />
+            <path id="wave" d="M16 8q3 4 0 8m3-11q6 7 0 14" />
+          </svg>
+        </button>
+        <span id="time">0.0 s</span>
+      </div>
+      <div class="power">
+        <div id="bars"></div>
+        <div id="count">
+          00
+          <span>/ 16</span>
+        </div>
+      </div>
+      <div class="cluster">
+        <span id="fallback-note">{{simpleLabel}}</span>
+        <span id="tip">{{tryNow}}</span>
+        <button id="strike">
+          <kbd>{{space}}</kbd>
+          {{charge}}
+        </button>
+      </div>
+    </footer>
+    <script src="stone.js"></script>
+    <script src="mineral.js"></script>
+    <script src="light.js"></script>
+    <script src="forge.js"></script>
+    <script src="impact.js"></script>
+    <script src="play.js"></script>
+  </body>
+</html>

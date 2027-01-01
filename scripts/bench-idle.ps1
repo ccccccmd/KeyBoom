@@ -6,7 +6,10 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Push-Location $root
 try {
-    $exe = (Resolve-Path -LiteralPath 'dist/KeyBoom-M2.1/KeyBoom.exe').Path
+    . .\scripts\env.ps1
+    cargo build --locked --release --bin keyboom-desktop --features diagnostics --target-dir target/diagnostics
+    if ($LASTEXITCODE) { throw 'Diagnostic build failed' }
+    $exe = (Resolve-Path -LiteralPath 'target/diagnostics/release/keyboom-desktop.exe').Path
     $arg = if ($Quick) { '--idle-quick' } else { '--idle-bench' }
     New-Item -ItemType Directory -Force measurements | Out-Null
     $app = Start-Process -FilePath $exe -WindowStyle Hidden -ArgumentList $arg -PassThru

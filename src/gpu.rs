@@ -3,7 +3,7 @@ use std::mem::size_of;
 use windows::{
     core::{s, Interface, Result},
     Win32::{
-        Foundation::{BOOL, HMODULE, HWND},
+        Foundation::{BOOL, HMODULE, HWND, RECT},
         Graphics::{
             Direct3D::{
                 D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0,
@@ -22,13 +22,65 @@ const PS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ps.bin"));
 pub struct Gpu {
     context: ID3D11DeviceContext,
     stream: ID3D11Buffer,
+    peak_loaded: bool,
     canvas: Option<Canvas>,
     composition: Option<Composition>,
+    partial: Option<ID3D11DeviceContext1>,
 }
 
 struct Canvas {
     target: ID3D11RenderTargetView,
     swap: IDXGISwapChain,
+    flip: Option<IDXGISwapChain1>,
+    attached: bool,
+    damage: Damage,
+}
+
+// FLIP_SEQUENTIAL has two buffers. Erase the previous image on the desktop
+// AND the older one in the rotating back buffer. Never rely on discarded
+// contents on a new swap chain, after an aborted draw, or after a mode change.
+#[derive(Default)]
+struct Damage {
+    history: [Option<RECT>; 2],
+    next: Option<RECT>,
+    dirty: Option<RECT>,
+}
+
+fn envelope(strokes: &[Stroke], (w, h): (u32, u32)) -> Option<RECT> {
+    let [mut l, mut t, mut r, mut b] = strokes.first()?.bounds();
+    for s in &strokes[1..] {
+        let [x, y, u, v] = s.bounds();
+        l = l.min(x);
+        t = t.min(y);
+        r = r.max(u);
+        b = b.max(v);
+    }
+    let (sx, sy) = (w as f32 / 960., h as f32 / 540.);
+    let rect = RECT {
+        left: ((l * sx).floor() as i32 - 1).max(0),
+        top: ((t * sy).floor() as i32 - 1).max(0),
+        right: ((r * sx).ceil() as i32 + 1).min(w as i32),
+        bottom: ((b * sy).ceil() as i32 + 1).min(h as i32),
+    };
+    (rect.left < rect.right && rect.top < rect.bottom).then_some(rect)
+}
+impl Damage {
+    fn start(&mut self, next: Option<RECT>) {
+        self.dirty = match (next, self.history, self.next) {
+            (Some(a), [Some(b), Some(c)], None) => Some(RECT {
+                left: a.left.min(b.left).min(c.left),
+                top: a.top.min(b.top).min(c.top),
+                right: a.right.max(b.right).max(c.right),
+                bottom: a.bottom.max(b.bottom).max(c.bottom),
+            }),
+            _ => None,
+        };
+        self.next = next;
+    }
+    fn presented(&mut self) {
+        self.history = [self.next.take(), self.history[0]];
+        self.dirty = None;
+    }
 }
 
 impl Canvas {
@@ -39,6 +91,9 @@ impl Canvas {
             device.CreateRenderTargetView(&texture, None, Some(&mut view))?;
             Ok(Self {
                 target: view.unwrap(),
+                flip: swap.cast().ok(),
+                attached: false,
+                damage: Damage::default(),
                 swap,
             })
         }
@@ -91,24 +146,45 @@ impl Gpu {
         }
     }
 
-    fn surface(w: u32, h: u32) -> Result<(ID3D11Device, ID3D11DeviceContext, IDXGISwapChain)> {
+    pub(crate) fn device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
+        Self::device_with_flags(D3D11_CREATE_DEVICE_BGRA_SUPPORT)
+    }
+
+    fn device_with_flags(
+        flags: D3D11_CREATE_DEVICE_FLAG,
+    ) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
         unsafe {
             let (mut device, mut ctx) = (None, None);
             D3D11CreateDevice(
                 None,
                 D3D_DRIVER_TYPE_HARDWARE,
                 HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                flags,
                 Some(&[D3D_FEATURE_LEVEL_11_0]),
                 D3D11_SDK_VERSION,
                 Some(&mut device),
                 None,
                 Some(&mut ctx),
             )?;
-            let device = device.unwrap();
-            let swap = Self::swap_chain(&device, w, h)?;
-            Ok((device, ctx.unwrap(), swap))
+            Ok((device.unwrap(), ctx.unwrap()))
         }
+    }
+
+    fn surface(w: u32, h: u32) -> Result<(ID3D11Device, ID3D11DeviceContext, IDXGISwapChain)> {
+        // A corner is at most 480 x 360 even at 200% scale. Its tiny draw
+        // queue needs no extra driver workers. Keep hardware acceleration
+        // and the standard flags for larger surfaces and as a fallback.
+        let (device, context) = if w <= 480 && h <= 360 {
+            Self::device_with_flags(
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT
+                    | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
+            )
+            .or_else(|_| Self::device())?
+        } else {
+            Self::device()?
+        };
+        let swap = Self::swap_chain(&device, w, h)?;
+        Ok((device, context, swap))
     }
 
     fn swap_chain(device: &ID3D11Device, w: u32, h: u32) -> Result<IDXGISwapChain> {
@@ -143,9 +219,7 @@ impl Gpu {
             let compositor: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
             let target = compositor.CreateTargetForHwnd(window, true)?;
             let root = compositor.CreateVisual()?;
-            root.SetContent(&swap)?;
             target.SetRoot(&root)?;
-            compositor.Commit()?;
             let composition = Composition {
                 device: compositor,
                 _target: target,
@@ -241,8 +315,11 @@ impl Gpu {
             };
             device.CreateBlendState(&config, Some(&mut blend))?;
             context.OMSetBlendState(blend.as_ref(), None, u32::MAX);
+            let partial = composition.as_ref().and_then(|_| context.cast().ok());
             Ok(Self {
+                partial,
                 context,
+                peak_loaded: false,
                 canvas: Some(canvas),
                 stream: stream.unwrap(),
                 composition,
@@ -287,8 +364,6 @@ impl Gpu {
                 let device = self.context.GetDevice()?;
                 let (w, h) = c.size;
                 let canvas = Canvas::new(&device, Self::swap_chain(&device, w, h)?)?;
-                c.root.SetContent(&canvas.swap)?;
-                c.device.Commit()?;
                 self.canvas = Some(canvas);
             }
         }
@@ -301,7 +376,79 @@ impl Gpu {
             .ok_or_else(|| windows::Win32::Foundation::E_UNEXPECTED.into())
     }
 
-    pub fn draw(&self, strokes: &[Stroke]) -> Result<()> {
+    pub(crate) fn partial_updates(&mut self, enabled: bool) {
+        self.partial = if enabled && self.composition.is_some() {
+            self.context.cast().ok()
+        } else {
+            None
+        };
+        if let Some(canvas) = &mut self.canvas {
+            canvas.damage = Damage::default();
+        }
+    }
+
+    // The context keeps these immutable resources bound across canvas parking.
+    // The other themes never upload this texture.
+    fn load_peak(&mut self) -> Result<()> {
+        const DDS: &[u8; 128 + 1920 * 1440] = include_bytes!("../assets/peak.dds");
+        unsafe {
+            let device = self.context.GetDevice()?;
+            let mut texture = None;
+            device.CreateTexture2D(
+                &D3D11_TEXTURE2D_DESC {
+                    Width: 1920,
+                    Height: 1440,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_BC3_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    Usage: D3D11_USAGE_IMMUTABLE,
+                    BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                    ..Default::default()
+                },
+                Some(&D3D11_SUBRESOURCE_DATA {
+                    pSysMem: DDS[128..].as_ptr().cast(),
+                    SysMemPitch: 1920 / 4 * 16,
+                    SysMemSlicePitch: 0,
+                }),
+                Some(&mut texture),
+            )?;
+            let (mut view, mut sampler) = (None, None);
+            device.CreateShaderResourceView(&texture.unwrap(), None, Some(&mut view))?;
+            device.CreateSamplerState(
+                &D3D11_SAMPLER_DESC {
+                    Filter: D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT,
+                    AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    ComparisonFunc: D3D11_COMPARISON_NEVER,
+                    MaxAnisotropy: 1,
+                    ..Default::default()
+                },
+                Some(&mut sampler),
+            )?;
+            self.context.PSSetShaderResources(0, Some(&[view]));
+            self.context.PSSetSamplers(0, Some(&[sampler]));
+            self.peak_loaded = true;
+        }
+        Ok(())
+    }
+
+    pub fn draw(&mut self, strokes: &[Stroke]) -> Result<()> {
+        if !self.peak_loaded && strokes.first().is_some_and(Stroke::is_peak) {
+            self.load_peak()?;
+        }
+        if let (Some(c), Some(canvas)) = (&self.composition, &mut self.canvas) {
+            let next = if self.partial.is_some() && canvas.flip.is_some() {
+                envelope(strokes, c.size)
+            } else {
+                None
+            };
+            canvas.damage.start(next);
+        }
         let clear = if self.composition.is_some() {
             [0.; 4]
         } else {
@@ -312,9 +459,14 @@ impl Gpu {
     fn draw_on(&self, strokes: &[Stroke], clear: [f32; 4]) -> Result<()> {
         unsafe {
             let ctx = &self.context;
-            let target = &self.canvas()?.target;
+            let canvas = self.canvas()?;
+            let target = &canvas.target;
             ctx.OMSetRenderTargets(Some(&[Some(target.clone())]), None);
-            ctx.ClearRenderTargetView(target, &clear);
+            if let (Some(ctx1), Some(rect)) = (&self.partial, canvas.damage.dirty) {
+                ctx1.ClearView(target, &clear, Some(&[rect]));
+            } else {
+                ctx.ClearRenderTargetView(target, &clear);
+            }
             if !strokes.is_empty() {
                 assert!(strokes.len() <= CAPACITY);
                 let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
@@ -332,8 +484,40 @@ impl Gpu {
             Ok(())
         }
     }
-    pub fn present(&self) -> Result<()> {
-        unsafe { self.canvas()?.swap.Present(1, DXGI_PRESENT(0)).ok() }
+    pub fn present(&mut self) -> Result<()> {
+        let canvas = self
+            .canvas
+            .as_mut()
+            .ok_or(windows::Win32::Foundation::E_UNEXPECTED)?;
+        unsafe {
+            if let (Some(swap), Some(mut rect)) = (&canvas.flip, canvas.damage.dirty) {
+                let params = DXGI_PRESENT_PARAMETERS {
+                    DirtyRectsCount: 1,
+                    pDirtyRects: &mut rect,
+                    ..Default::default()
+                };
+                let result = swap.Present1(1, DXGI_PRESENT(0), &params);
+                if result == DXGI_ERROR_INVALID_CALL || result == DXGI_ERROR_UNSUPPORTED {
+                    self.partial = None;
+                    canvas.swap.Present(1, DXGI_PRESENT(0)).ok()?;
+                } else {
+                    result.ok()?;
+                }
+            } else {
+                canvas.swap.Present(1, DXGI_PRESENT(0)).ok()?;
+            }
+            canvas.damage.presented();
+            // On startup and resume the compositor must never see a buffer
+            // before the first completely initialized frame has been queued.
+            if let Some(c) = &self.composition {
+                if !canvas.attached {
+                    c.root.SetContent(&canvas.swap)?;
+                    c.device.Commit()?;
+                    canvas.attached = true;
+                }
+            }
+            Ok(())
+        }
     }
 }
 

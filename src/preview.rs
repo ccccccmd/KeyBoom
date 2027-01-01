@@ -25,40 +25,7 @@ fn restored_canvas_matches_warm_pixels() -> Result<()> {
         )?;
         let mut gpu = Gpu::desktop(window, W, H)?;
         let device = gpu.context.GetDevice()?;
-        let mut staging = None;
-        device.CreateTexture2D(
-            &D3D11_TEXTURE2D_DESC {
-                Width: W,
-                Height: H,
-                MipLevels: 1,
-                ArraySize: 1,
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                SampleDesc: DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
-                },
-                Usage: D3D11_USAGE_STAGING,
-                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-                ..Default::default()
-            },
-            None,
-            Some(&mut staging),
-        )?;
-        let staging = staging.unwrap();
-        let read = |gpu: &Gpu| -> Result<Vec<u8>> {
-            let color: ID3D11Texture2D = gpu.canvas()?.swap.GetBuffer(0)?;
-            gpu.context.CopyResource(&staging, &color);
-            let mut map = D3D11_MAPPED_SUBRESOURCE::default();
-            gpu.context
-                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
-            let mut image = Vec::with_capacity((W * H * 4) as usize);
-            for y in 0..H {
-                let start = map.pData.cast::<u8>().add((map.RowPitch * y) as usize);
-                image.extend_from_slice(std::slice::from_raw_parts(start, (W * 4) as usize));
-            }
-            gpu.context.Unmap(&staging, 0);
-            Ok(image)
-        };
+        let read = readback(&device, W, H)?;
         for theme in [Theme::Storm, Theme::Blade] {
             let mut scene = Scene::new();
             scene.hit(Rhythm::default().next(Instant::now()), 12., theme, false);
@@ -76,6 +43,156 @@ fn restored_canvas_matches_warm_pixels() -> Result<()> {
                 assert_eq!(device, gpu.context.GetDevice()?);
                 gpu.draw(&scene.strokes)?;
                 assert!(baseline == read(&gpu)?, "pixel change after resume");
+                gpu.present()?;
+            }
+            check_damage(&mut gpu, theme, &read)?;
+        }
+        drop(gpu);
+        DestroyWindow(window)?;
+    }
+    Ok(())
+}
+
+unsafe fn readback(
+    device: &ID3D11Device,
+    w: u32,
+    h: u32,
+) -> Result<impl Fn(&Gpu) -> Result<Vec<u8>>> {
+    let mut staging = None;
+    device.CreateTexture2D(
+        &D3D11_TEXTURE2D_DESC {
+            Width: w,
+            Height: h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_STAGING,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            ..Default::default()
+        },
+        None,
+        Some(&mut staging),
+    )?;
+    let staging = staging.unwrap();
+    Ok(move |gpu: &Gpu| -> Result<Vec<u8>> {
+        let color: ID3D11Texture2D = gpu.canvas()?.swap.GetBuffer(0)?;
+        gpu.context.CopyResource(&staging, &color);
+        let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+        gpu.context
+            .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+        let mut image = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            let start = map.pData.cast::<u8>().add((map.RowPitch * y) as usize);
+            image.extend_from_slice(std::slice::from_raw_parts(start, (w * 4) as usize));
+        }
+        gpu.context.Unmap(&staging, 0);
+        Ok(image)
+    })
+}
+
+fn check_damage(
+    gpu: &mut Gpu,
+    theme: Theme,
+    read: &impl Fn(&Gpu) -> Result<Vec<u8>>,
+) -> Result<()> {
+    // Compare every back buffer before Present, including movement,
+    // the full-width burst, a cancelled draw and a transparent tail.
+    let frames: Vec<_> = (0..15)
+        .map(|i| {
+            let mut scene = Scene::new();
+            let mut hit = Rhythm::default().next(Instant::now());
+            hit.xy = [0.16 + 0.05 * i as f32, if i % 2 == 0 { 0.4 } else { 0.6 }];
+            hit.burst = i == 8;
+            if i != 6 && i != 14 {
+                scene.hit(hit, 92., theme, false);
+            }
+            scene.strokes
+        })
+        .collect();
+    gpu.partial_updates(false);
+    let mut reference = Vec::new();
+    for frame in &frames {
+        gpu.draw(frame)?;
+        reference.push(read(gpu)?);
+        gpu.present()?;
+    }
+    gpu.partial_updates(true);
+    let mut regional = 0;
+    for (i, (frame, expected)) in frames.iter().zip(reference).enumerate() {
+        if i == 4 {
+            gpu.draw(&frames[0])?;
+        }
+        gpu.draw(frame)?;
+        if let Some(rect) = gpu.canvas()?.damage.dirty {
+            regional += 1;
+            assert!(rect.right > rect.left && rect.bottom > rect.top);
+        }
+        assert!(
+            expected == read(gpu)?,
+            "{theme:?} unexpected pixels at frame {i}"
+        );
+        gpu.present()?;
+    }
+    assert!(regional >= 4);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires D3D11, captures only the private 240 x 180 swap chain"]
+fn peak_pixels() -> Result<()> {
+    use windows::{core::w, Win32::UI::WindowsAndMessaging::*};
+    unsafe {
+        let window = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
+            w!("STATIC"),
+            w!("KeyBoom corner test"),
+            WS_POPUP,
+            0,
+            0,
+            240,
+            180,
+            None,
+            None,
+            None,
+            None,
+        )?;
+        let mut gpu = Gpu::desktop(window, 240, 180)?;
+        let read = readback(&gpu.context.GetDevice()?, 240, 180)?;
+        let start = Instant::now();
+        let mut peak = crate::fx::Peak::default();
+        let mut scene = Scene::new();
+        let mut hits = 0;
+        for ms in [0, 55, 1110, 2260, 2315, 2440, 2695, 2940, 3050, 6400] {
+            let now = start + Duration::from_millis(ms);
+            while hits < 16 && hits * 150 <= ms {
+                peak.strike(start + Duration::from_millis(hits * 150));
+                hits += 1;
+            }
+            scene.strokes.clear();
+            peak.frame(&mut scene, now);
+            gpu.draw(&scene.strokes)?;
+            let pixels = read(&gpu)?;
+            assert_eq!(pixels.iter().any(|&p| p > 0), ms < 3050);
+            assert_eq!(&pixels[..4], &[0; 4]);
+            assert!(pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|c| c[0].max(c[1]).max(c[2]) <= c[3]));
+            std::fs::create_dir_all("target/peak-preview").unwrap();
+            std::fs::write(format!("target/peak-preview/{ms}.bgra"), &pixels).unwrap();
+            gpu.present()?;
+            if ms == 2940 {
+                gpu.draw(&[])?;
+                gpu.present()?;
+                gpu.park(false)?;
+                gpu.resume()?;
+                gpu.draw(&scene.strokes)?;
+                assert!(pixels == read(&gpu)?);
                 gpu.present()?;
             }
         }
@@ -97,6 +214,57 @@ use std::{
 
 const W: u32 = 1600;
 const H: u32 = 900;
+
+#[test]
+#[ignore = "exports an offscreen 60 fps clip using the real corner shader"]
+fn peak_clip() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let dest = std::path::Path::new("target/peak-preview");
+    std::fs::create_dir_all(dest)?;
+    let (device, ctx, swap) = Gpu::surface(240, 180)?;
+    let read = unsafe { readback(&device, 240, 180)? };
+    let mut gpu = Gpu::pipeline(device, ctx, swap, 240, 180, None)?;
+    gpu.load_peak()?;
+    // One complete F3 score and a second clip that keeps striking through
+    // the first explosion. Both are the real D3D output with alpha intact.
+    for (name, count, interval, frames) in
+        [("peak.bgra", 16, 9, 210), ("peak-chain.bgra", 32, 6, 270)]
+    {
+        let mut peak = crate::fx::Peak::default();
+        let mut scene = Scene::new();
+        let start = Instant::now();
+        let mut stream = std::io::BufWriter::new(std::fs::File::create(dest.join(name))?);
+        for frame in 0..frames {
+            let now = start + Duration::from_secs_f64(frame as f64 / 60.);
+            if frame < count * interval && frame % interval == 0 {
+                peak.strike(now);
+            }
+            scene.strokes.clear();
+            peak.frame(&mut scene, now);
+            assert_eq!(scene.overflow, 0);
+            gpu.draw_on(&scene.strokes, [0.; 4])?;
+            let pixels = read(&gpu)?;
+            assert!(pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|c| c[0].max(c[1]).max(c[2]) <= c[3]));
+            // Check every outer pixel, not just four corners. A concurrent
+            // hit must not crop a moving shard against the overlay boundary.
+            for (index, bgra) in pixels.as_chunks::<4>().0.iter().enumerate() {
+                if index % 240 == 0 || index % 240 == 239 || index / 240 == 0 || index / 240 == 179
+                {
+                    assert!(bgra[3] <= 4, "{name} {frame} edge {index} {bgra:?}");
+                }
+            }
+            if frame == frames - 1 {
+                assert!(pixels.iter().all(|v| *v == 0));
+            }
+            stream.write_all(&pixels)?;
+        }
+        stream.flush()?;
+    }
+    Ok(())
+}
 
 fn score(daily: bool) -> Vec<(f32, Hit)> {
     let start = Instant::now();

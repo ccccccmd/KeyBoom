@@ -1,6 +1,9 @@
 use crate::input::{Hit, Kind};
 use std::f32::consts::{PI, TAU};
 
+mod peak;
+pub(crate) use peak::Peak;
+
 pub const CAPACITY: usize = 4096;
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -10,11 +13,35 @@ pub struct Stroke {
     shape: [f32; 2],
 }
 
+impl Stroke {
+    pub(crate) fn is_peak(&self) -> bool {
+        self.shape[1] == peak::ATLAS
+    }
+    // Axis-aligned envelope of the vertex shader quad in scene coordinates.
+    // A line can be extended both along and across its tangent by its radius.
+    pub(crate) fn bounds(&self) -> [f32; 4] {
+        let [x, y, u, v] = self.endpoints;
+        let [radius, profile] = self.shape;
+        let pad = if profile < 1.5 {
+            radius * std::f32::consts::SQRT_2
+        } else {
+            radius
+        };
+        [
+            x.min(u) - pad,
+            y.min(v) - pad,
+            x.max(u) + pad,
+            y.max(v) + pad,
+        ]
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Theme {
     #[default]
     Storm,
     Blade,
+    Peak,
 }
 
 // Shader profile numbers, kept in the existing 40-byte instance layout.
@@ -363,6 +390,9 @@ impl Scene {
         }
     }
     pub fn hit(&mut self, h: Hit, t: f32, theme: Theme, compact: bool) {
+        if theme == Theme::Peak {
+            return; // A single persistent mountain is drawn by Peak::frame.
+        }
         let p = P::from(h.xy);
         let hot = h.combo >= 4;
         let back = h.kind == Kind::Delete;

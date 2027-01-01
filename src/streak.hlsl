@@ -29,6 +29,16 @@ Fragment vs(Streak s, uint id : SV_VertexID) {
     f.tint = s.tint;
     return f;
 }
+// The 8 x 8 atlas is baked from the same mesh as the browser trial.
+// Clamp at texel centres so neighbouring cells never bleed into the halo.
+Texture2D peak : register(t0);
+SamplerState linearClamp : register(s0);
+float4 peakFrame(float index, float2 uv) {
+    float row = floor(index / 8);
+    float2 tile = float2(index - row * 8, row);
+    float2 border = 0.5 / float2(240, 180);
+    return peak.SampleLevel(linearClamp, (tile + clamp(uv, border, 1 - border)) / float2(8,8), 0);
+}
 float4 ps(Fragment f) : SV_TARGET {
     float u = saturate(f.uv.x);
     float v = f.uv.y;
@@ -38,6 +48,33 @@ float4 ps(Fragment f) : SV_TARGET {
     float opacity = f.tint.a;
     float3 rgb;
     float alpha;
+    [branch] if (mode > 5.5) {
+        // Orbiting slate, with a narrow hot rim and a cold cut face.
+        float x = 2*u-1;
+        float d = max(abs(v + .23*x), abs(x - .19*v)*.91 + .48*abs(v));
+        float rock = saturate((.89-d)*radius*.45+.5);
+        float spec = saturate((d-.51)*4.1) * saturate((x-v+.15)*1.8);
+        float lit = saturate((x + v*.49 + .03)*17);
+        float3 face = lerp(float3(.054,.073,.098),float3(.23,.265,.32),lit);
+        return float4(rock * saturate(face + color*spec*.97), rock) * opacity;
+    }
+    [branch] if (mode > 4.5) {
+        float2 uv = float2(u, .5 + .5 * v);
+        // Push the rock against its base without shaking the solar disk
+        // or stretching a flying fragment across the edge of the window.
+        float2 sun = (uv - float2(.7385,.2281)) * float2(1.3333,1);
+        float2 edge = min(uv, 1-uv) * float2(240,180);
+        float border = min(edge.x,edge.y);
+        float recoil = color.y * saturate((dot(sun,sun) - .01) * 44)
+                              * saturate((border - 1) / 13);
+        uv += (uv - float2(.5,1)) * float2(-.0121,.0282) * recoil;
+        float4 pixel = lerp(peakFrame(color.x, uv), peakFrame(min(color.x+1,63), uv), color.z);
+        pixel *= saturate((border - .55) * .5);
+        // BC3 stores colour and coverage separately. Restore the premultiplied
+        // invariant for DirectComposition after sampling the compressed data.
+        pixel.a = max(pixel.a, max(pixel.r, max(pixel.g, pixel.b)));
+        return pixel * opacity;
+    }
     // Single local quad per curved slash. A bright leading edge and a
     // split, translucent inner face share an exactly aligned tangent.
     [branch] if (mode > 3.5) {

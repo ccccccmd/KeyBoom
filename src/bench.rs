@@ -19,6 +19,8 @@ use windows::Win32::{
 };
 mod idle;
 pub use idle::idle_bench;
+mod desktop_load;
+pub use desktop_load::{composition, peak_load, residency};
 
 #[derive(Clone, Copy)]
 enum Pattern {
@@ -32,6 +34,7 @@ enum Pattern {
     First,
     Demo,
     GlobalNormal,
+    GlobalFast,
     GlobalBurst,
     GlobalFirst,
 }
@@ -41,12 +44,16 @@ impl Pattern {
         match self {
             Self::Single => (2000 * i, 30),
             Self::Slow => (500 * i, [30, 38][index % 2]),
-            Self::Typing | Self::GlobalNormal => (200 * i, DEMO[index % 8]),
+            Self::Typing => (200 * i, DEMO[index % 8]),
+            Self::GlobalNormal => (200 * i, 0),
+            Self::GlobalFast => (100 * i, 0),
             Self::Long => (100 * i, [2, 28][index % 2]),
-            Self::Burst | Self::GlobalBurst => (3000 * (i / 8) + 150 * (i % 8), DEMO[index % 8]),
+            Self::Burst => (3000 * (i / 8) + 150 * (i % 8), DEMO[index % 8]),
+            Self::GlobalBurst => (3000 * (i / 8) + 150 * (i % 8), 0),
             Self::Stress => (10 * i, [30, 38][index % 2]),
             Self::Idle => (u64::MAX, 0),
-            Self::First | Self::GlobalFirst => (i * 5000, 30),
+            Self::First => (i * 5000, 30),
+            Self::GlobalFirst => (i * 5000, 0),
             Self::Demo => (i / 8 * 3000, 0),
         }
     }
@@ -141,9 +148,10 @@ fn measure(
             }
             if name != "base" {
                 let hit = match pattern {
-                    Pattern::GlobalNormal | Pattern::GlobalBurst | Pattern::GlobalFirst => {
-                        rhythm.next(arrival)
-                    }
+                    Pattern::GlobalNormal
+                    | Pattern::GlobalFast
+                    | Pattern::GlobalBurst
+                    | Pattern::GlobalFirst => rhythm.synthetic_tap(arrival)?,
                     _ => input.tap(scan, elapsed)?,
                 };
                 if name == "recreate" && !pipe.enable() {
@@ -324,7 +332,7 @@ pub fn run(pipe: Pipe, quick: bool, recheck: bool) -> Option<()> {
 }
 
 // Hidden composition surface. Only the renderer and the daily rhythm are
-// exercised here. Use fields() separately to test foreground UIA checks.
+// exercised here. No desktop input session is active during the test.
 pub fn global_load(pipe: Pipe) -> Option<()> {
     use Pattern::*;
     let mut file = log("global-load")?;
@@ -346,150 +354,6 @@ pub fn global_load(pipe: Pipe) -> Option<()> {
         measure(&mut file, &pipe, name, pattern, theme, seconds)?;
     }
     Some(())
-}
-
-// Exercise WinEvent + UIA + D3D11 with two other processes
-// doing synthetic edits in their own fields. No foreign input injection.
-pub fn fields(
-    pipe: Pipe,
-    (mut child, mut second): (std::process::Child, std::process::Child),
-    quick: bool,
-) -> Option<()> {
-    use std::io::Read;
-    fs::create_dir_all("measurements").ok()?;
-    let name = if quick { "global-quick" } else { "global" };
-    let mut file = File::create(format!("measurements/{name}-{}.csv", std::process::id())).ok()?;
-    writeln!(file,"phase,seconds,attempts,changed,submitted_hits,stale_drop,merged,presents,clears,cpu_ms_s,cpu_pct,private_median_mib,private_p95_mib,private_peak_mib,commit_peak_mib,handles,submit_p50_us,submit_p95_us,submit_p99_us,submit_max_us,start_unix_ms,notices,eligible,passed").ok()?;
-    let sec = if quick { 1600 } else { 60_000 };
-    let short = if quick { 600 } else { 6000 };
-    fn active(child: &mut std::process::Child) -> Option<bool> {
-        let mut ack = [0];
-        child.stdin.as_mut()?.write_all(b"?").ok()?;
-        child.stdout.as_mut()?.read_exact(&mut ack).ok()?;
-        Some(ack[0] == 1)
-    }
-    sleep(Duration::from_millis(400));
-    if !active(&mut child)? && active(&mut second)? {
-        std::mem::swap(&mut child, &mut second);
-    }
-    let mut complete = true;
-    for (phase, mode, millis) in [
-        ("warmup", b'n', short),
-        ("masked", b'm', short),
-        ("return", b'r', short),
-        ("password", b'p', short),
-        ("other", b'u', short),
-        ("app2", b'n', short),
-        ("app2_password", b'p', short),
-        ("app2_return", b'n', short),
-        ("rich", b'e', sec.min(6000)),
-        ("normal", b'n', sec),
-        ("burst", b'b', sec),
-        ("idle", b'i', sec),
-        ("wake", b'w', short.min(3000)),
-    ] {
-        if phase == "app2" {
-            // Closing just our own top fixture lets Windows activate the one underneath.
-            // Never take back focus if another application is in use.
-            drop(child.stdin.take());
-            child.wait().ok()?;
-            std::mem::swap(&mut child, &mut second);
-        }
-        let input = child.stdin.as_mut()?;
-        let output = child.stdout.as_mut()?;
-        sleep(Duration::from_millis(if quick { 400 } else { 750 }));
-        let idle = mode == b'i';
-        pipe.sample()?;
-        let mut samples = Vec::with_capacity(620);
-        crate::guard::counts();
-        let t0 = cpu();
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()?
-            .as_millis();
-        let start = Instant::now();
-        let duration = Duration::from_millis(millis);
-        let mut attempts = 0;
-        let mut changed = 0;
-        let mut next = if idle { duration } else { Duration::ZERO };
-        let mut sample_at = if idle { duration } else { Duration::ZERO };
-        samples.push(memory());
-        while start.elapsed() < duration {
-            let now = start.elapsed();
-            if now >= next && next < duration {
-                input.write_all(&[mode]).ok()?;
-                let mut ack = [0u8];
-                output.read_exact(&mut ack).ok()?;
-                changed += ack[0] as usize;
-                attempts += 1;
-                next = match mode {
-                    b'b' => Duration::from_millis(3000 * (attempts / 8) + 150 * (attempts % 8)),
-                    b'w' => duration,
-                    _ => Duration::from_millis(attempts * 200),
-                };
-            }
-            if now >= sample_at {
-                samples.push(memory());
-                sample_at += Duration::from_millis(100);
-            }
-            sleep(
-                next.min(sample_at)
-                    .min(duration)
-                    .saturating_sub(start.elapsed()),
-            );
-        }
-        let dt = start.elapsed().as_secs_f64();
-        let cpu_ms = (cpu() - t0) as f64 / 10000. / dt;
-        samples.push(memory());
-        let handles = samples.last()?.2;
-        let mut stats = pipe.sample()?;
-        let hits = stats.submit_us.len();
-        let commit = samples.iter().map(|s| s.1).max()?;
-        samples.sort_unstable_by_key(|m| m.0);
-        let mut percentile = |n| quantile(&mut stats.submit_us, n);
-        let [notices, eligible, passed] = crate::guard::counts();
-        let row = [
-            phase.to_owned(),
-            format!("{dt:.3}"),
-            attempts.to_string(),
-            changed.to_string(),
-            hits.to_string(),
-            stats.late.to_string(),
-            stats.merged.to_string(),
-            stats.frames.to_string(),
-            stats.clears.to_string(),
-            format!("{cpu_ms:.4}"),
-            format!(
-                "{:.4}",
-                cpu_ms / 10. / std::thread::available_parallelism().ok()?.get() as f64
-            ),
-            mib(samples[samples.len() / 2].0),
-            mib(samples[(samples.len() * 95).div_ceil(100) - 1].0),
-            mib(samples.last()?.0),
-            mib(commit),
-            handles.to_string(),
-            percentile(50),
-            percentile(95),
-            percentile(99),
-            percentile(100),
-            stamp.to_string(),
-            notices.to_string(),
-            eligible.to_string(),
-            passed.to_string(),
-        ];
-        writeln!(file, "{}", row.join(",")).ok()?;
-        file.flush().ok()?;
-        let blocked = matches!(mode, b'p' | b'm' | b'i');
-        complete &= attempts as usize == changed
-            && if blocked {
-                hits == 0 && stats.frames == 0
-            } else {
-                hits == changed && hits > 0
-            };
-    }
-    drop(child.stdin.take());
-    child.wait().ok()?;
-    complete.then_some(())
 }
 
 #[cfg(test)]

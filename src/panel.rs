@@ -34,6 +34,7 @@ pub enum Spot {
     Global,
     Shortcut,
     Preview,
+    Corner,
     Prev,
     Next,
 }
@@ -63,7 +64,14 @@ pub unsafe fn point(h: HWND, p: LPARAM, screen: bool) -> Spot {
     if screen {
         let _ = ScreenToClient(h, &mut pt);
     }
-    hit(pt.x * WIDTH / rc.right, pt.y * HEIGHT / rc.bottom)
+    let x = pt.x * WIDTH / rc.right;
+    let y = pt.y * HEIGHT / rc.bottom;
+    if super::PANEL.get().theme == Theme::Peak && (254..412).contains(&x) && (245..308).contains(&y)
+    {
+        Spot::Corner
+    } else {
+        hit(x, y)
+    }
 }
 thread_local! {
     static HOT:Cell<Spot>=const{Cell::new(Spot::None)};
@@ -186,6 +194,7 @@ unsafe fn load(t: Theme) -> Result<(Theme, Picture, Picture)> {
     let f: IWICImagingFactory =
         CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
     let bytes: &[u8] = match t {
+        Theme::Peak => include_bytes!("../assets/peak.jpg"),
         Theme::Storm => include_bytes!("../assets/storm.jpg"),
         Theme::Blade => include_bytes!("../assets/blade.jpg"),
     };
@@ -386,20 +395,24 @@ unsafe fn surface(dc: HDC, rc: RECT, p: Panel) {
         block(762, 22, 39, 28, 6, 0x383e48);
         label(772, 36, key, WHITE, "F4");
     }
-    let storm = p.theme == Theme::Storm;
+    let (name, number) = match p.theme {
+        Theme::Storm => ("雷霆熔金", 1),
+        Theme::Blade => ("次元剑气", 2),
+        Theme::Peak => ("裂峰觉醒", 3),
+    };
     block(47, 141, 31, 3, 1, RED);
-    label(91, 143, small, MUTED, "当前主题");
     label(
-        43,
-        196,
-        title,
-        WHITE,
-        if storm {
-            "雷霆熔金"
+        91,
+        143,
+        small,
+        MUTED,
+        if p.theme == Theme::Peak {
+            "当前主题   /   16 击蓄力"
         } else {
-            "次元剑气"
+            "当前主题"
         },
     );
+    label(43, 196, title, WHITE, name);
     block(
         47,
         248,
@@ -436,11 +449,29 @@ unsafe fn surface(dc: HDC, rc: RECT, p: Panel) {
             key,
             DARK,
             if p.shortcut == Shortcut::Busy {
-                "回车"
+                "点击"
             } else {
                 "F3"
             },
         );
+    }
+    if p.theme == Theme::Peak && !bench {
+        block(
+            256,
+            248,
+            153,
+            55,
+            10,
+            if hot == Spot::Corner {
+                0x323b46
+            } else {
+                0x202730
+            },
+        );
+        label(274, 275, body, WHITE, p.corner.label());
+        block(352, 260, 39, 31, 6, 0x383e48);
+        label(361, 275, key, WHITE, "F6");
+        label(48, 327, small, MUTED, "试打字母、数字、空格或回车");
     }
     for (x, sign, spot) in [(68, -1, Spot::Prev), (122, 1, Spot::Next)] {
         block(
@@ -471,10 +502,10 @@ unsafe fn surface(dc: HDC, rc: RECT, p: Panel) {
             WHITE,
         );
     }
-    label(164, 373, key, if storm { WHITE } else { MUTED }, "01");
+    label(164, 373, key, WHITE, &format!("{number:02}"));
     block(198, 373, 57, 2, 1, 0x76808b);
-    block(if storm { 198 } else { 226 }, 373, 29, 2, 1, RED);
-    label(268, 373, key, if storm { MUTED } else { WHITE }, "02");
+    block(198 + (number - 1) * 19, 373, 19, 2, 1, RED);
+    label(268, 373, key, MUTED, "03");
     block(0, 427, WIDTH, 1, 0, 0x343942);
     let row_bg = if hot == Spot::Global && !bench {
         block(24, 440, 912, 115, 12, ROW_HOVER);
@@ -486,15 +517,18 @@ unsafe fn surface(dc: HDC, rc: RECT, p: Panel) {
         ("性能测试", "仅使用合成样例，关闭窗口可以停止")
     } else {
         match p.auto {
-            Auto::Off => ("开启全局特效", "开启后，切到支持的输入框打字即可触发"),
-            Auto::Active => ("全局特效已开启", "在密码框或无法识别的控件中自动暂停"),
-            Auto::Checking => ("正在开启…", "正在准备输入框安全检查"),
-            Auto::Blocked => ("开启失败 · 点击重试", "请检查应用排除名单和系统辅助功能"),
+            Auto::Off => ("开启全局特效", "仅感知敲击，不读取键值。密码框也会触发。"),
+            Auto::Active => ("全局特效已开启", "密码框也会触发，输入敏感信息前请先暂停。"),
+            Auto::Blocked => (
+                "开启失败 · 点击重试",
+                "请检查排除名单格式或重新启动 KeyBoom。",
+            ),
         }
     };
     label(44, 478, large, WHITE, heading);
     label(44, 520, small, MUTED, desc);
     if !bench {
+        label(286, 479, small, MUTED, "离线运行");
         if p.shortcut_ok {
             for (x, w, txt) in [(619, 54, "Ctrl"), (707, 49, "Alt"), (791, 35, "G")] {
                 paint_control(
@@ -515,7 +549,7 @@ unsafe fn surface(dc: HDC, rc: RECT, p: Panel) {
         } else {
             label(555, 498, small, MUTED, "快捷键被占用 · 请点击开关");
         }
-        let on = matches!(p.auto, Auto::Active | Auto::Checking);
+        let on = p.auto == Auto::Active;
         paint_control(
             dc,
             RECT {
@@ -602,6 +636,7 @@ mod tests {
             (67, 363, Spot::Prev),
             (128, 374, Spot::Next),
             (887, 493, Spot::Global),
+            (340, 478, Spot::Global),
             (300, 300, Spot::None),
         ] {
             assert_eq!(hit(x, y), expected);
@@ -629,11 +664,29 @@ mod tests {
             let dest = std::path::Path::new("target/panels");
             std::fs::create_dir_all(dest).unwrap();
             for (name, t, state, width, shortcut) in [
+                ("peak-large", Theme::Peak, Auto::Off, 1440, Shortcut::Global),
+                ("activity", Theme::Peak, Auto::Active, 960, Shortcut::Global),
+                (
+                    "storm-small",
+                    Theme::Storm,
+                    Auto::Off,
+                    720,
+                    Shortcut::Global,
+                ),
+                (
+                    "blade-small",
+                    Theme::Blade,
+                    Auto::Off,
+                    720,
+                    Shortcut::Global,
+                ),
+                ("peak", Theme::Peak, Auto::Off, 960, Shortcut::Global),
+                ("peak-small", Theme::Peak, Auto::Off, 720, Shortcut::Global),
                 ("storm", Theme::Storm, Auto::Off, 1440, Shortcut::Global),
-                ("blade", Theme::Blade, Auto::Active, 1440, Shortcut::Global),
+                ("blade", Theme::Blade, Auto::Off, 1440, Shortcut::Global),
                 ("busy", Theme::Blade, Auto::Blocked, 720, Shortcut::Busy),
                 ("small", Theme::Storm, Auto::Active, 720, Shortcut::Global),
-                ("local", Theme::Storm, Auto::Checking, 900, Shortcut::Local),
+                ("local", Theme::Storm, Auto::Off, 900, Shortcut::Local),
                 ("hover", Theme::Storm, Auto::Active, 720, Shortcut::Global),
                 ("off", Theme::Storm, Auto::Off, 720, Shortcut::Global),
                 ("medium", Theme::Storm, Auto::Active, 1080, Shortcut::Global),

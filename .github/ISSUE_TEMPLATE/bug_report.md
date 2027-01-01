@@ -9,7 +9,8 @@ For a possible privacy or security issue, see SECURITY.md first. Do not attach t
 ## Setup · 环境
 
 - KeyBoom version or commit · 版本或提交
-- Windows build, CPU, GPU · 系统和硬件
+- Desktop or website, language · 客户端或官网，界面语言
+- Windows build, CPU, GPU or browser and device · 系统和硬件，或浏览器与设备
 - Display size, refresh rate and scaling · 分辨率、刷新率和缩放
 - Demo or global mode, theme · 演示或全局模式、主题
 

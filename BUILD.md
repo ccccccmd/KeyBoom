@@ -1,6 +1,6 @@
 # Building KeyBoom · 本地构建
 
-Windows x64, stable Rust with rustfmt and Clippy, PowerShell 7. The runtime requires a D3D11 feature level 11.0 GPU and desktop composition. Node.js 22 is only needed for site checks.
+Windows x64, stable Rust with rustfmt and Clippy, PowerShell 7. The runtime requires a D3D11 feature level 11.0 GPU and desktop composition. Node.js 22 runs the binary import check and the site checks.
 
 在项目根目录使用 PowerShell 7。首次构建需要下载锁定依赖，缓存齐全后可加 `--offline`。项目脚本只在当前会话使用本地 Rust 工具链，未找到时使用已安装的 Cargo。
 
@@ -9,13 +9,27 @@ Windows x64, stable Rust with rustfmt and Clippy, PowerShell 7. The runtime requ
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
-.\scripts\build-preview.ps1
-.\dist\KeyBoom-M2.1\KeyBoom.exe
+.\scripts\build-preview.ps1 -Peak
+.\dist\KeyBoom-M2.4\KeyBoom.exe
 ```
 
-The preview script embeds the icon in a copy of the Release binary. Close any previous instance before starting the preview. Global triggering is off by default. With the panel focused, F3 previews an eight-hit sequence.
+The preview script embeds the icon in a copy of the Release binary. Close any previous instance before starting the preview. Global triggering is off by default. F3 previews the selected theme. The `-Peak` switch writes to its own preview directory and preserves any existing exclusion file there.
 
-预览脚本把图标写入 Release 副本，保留已有的本地排除配置。启动前先退出其他实例，以免热键冲突。全局模式默认关闭。桌面版目标是 `keyboom-desktop`。默认的 `cargo run` 打开早期 M1 窗口版。
+预览脚本把图标写入 Release 副本，保留已有的本地排除配置。启动前先在托盘右键退出其他实例，以免热键冲突。全局模式默认关闭。`cargo run` 默认启动桌面版 `keyboom-desktop`。`-Peak` 会把新版放在独立目录中。
+
+The default desktop build excludes automated benchmarks and measurement writers. Keep diagnostic builds in a separate target directory. To check the normal executable, run the import check below. This static check covers known imports and diagnostic markers. It cannot prove every runtime behavior.
+
+日常版不含自动基准和测量文件写入功能。请分目录构建诊断版。首条命令检查日常版的直接导入、延迟导入和诊断标记，无法覆盖所有运行时行为。最后一条命令单独编译早期 M1 窗口版。
+
+```powershell
+node scripts/check-offline.mjs dist/KeyBoom-M2.4/KeyBoom.exe
+cargo build --locked --release --features diagnostics --target-dir target/diagnostics --bin keyboom-desktop
+cargo build --locked --release --features diagnostics --bin keyboom
+```
+
+The compressed [peak atlas](assets/peak.dds) is included. The atlas and desktop cover are generated separately from the website art. Building the app needs no browser. To regenerate the artwork after changing the web mesh or shaders, use Node.js with Playwright and Chromium and run `node scripts/bake-peak.cjs` for the desktop and `node scripts/site-art.cjs` for the homepage and share image. Set `KEYBOOM_CHROMIUM` to select an existing Chromium executable.
+
+源码含[裂峰纹理](assets/peak.dds)，正常构建无需安装浏览器。桌面和官网共用山体模型，分别生成渲染素材。修改网页三维模型或着色器后，如需重新生成素材，可在有 Playwright 和 Chromium 的 Node.js 环境运行 `node scripts/bake-peak.cjs` 生成桌面图集和面板封面，运行 `node scripts/site-art.cjs` 生成官网首屏和分享图。可用 `KEYBOOM_CHROMIUM` 指定已有浏览器路径。
 
 ## Idle and wake tests · 静置和恢复测试
 

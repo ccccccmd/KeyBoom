@@ -7,7 +7,11 @@ use windows::{
     },
 };
 const TRAY: u32 = WM_APP + 28;
-thread_local! {static AVAILABLE:Cell<bool>=const{Cell::new(false)};}
+pub const REFRESH: u32 = WM_APP + 29;
+thread_local! {
+    static AVAILABLE:Cell<bool>=const{Cell::new(false)};
+    static TASKBAR_CREATED: Cell<u32> = const {Cell::new(0)};
+}
 pub struct Tray(NOTIFYICONDATAW);
 fn tip(n: &mut NOTIFYICONDATAW, on: bool) {
     let s = if on {
@@ -22,6 +26,7 @@ fn tip(n: &mut NOTIFYICONDATAW, on: bool) {
 }
 impl Tray {
     pub unsafe fn install(h: HWND) -> Option<Self> {
+        TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
         let icon = super::panel::icon(GetSystemMetrics(SM_CXSMICON)).ok()?;
         let mut n = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
@@ -40,13 +45,26 @@ impl Tray {
         AVAILABLE.set(true);
         Some(Self(n))
     }
-    pub unsafe fn update(&self, on: bool) {
+    unsafe fn update(&self, on: bool) {
         let mut data = self.0;
         tip(&mut data, on);
         AVAILABLE.set(
             Shell_NotifyIconW(NIM_MODIFY, &data).as_bool()
                 || Shell_NotifyIconW(NIM_ADD, &data).as_bool(),
         );
+    }
+}
+// Explorer may lose the tray during a hotkey toggle as well as on restart.
+// Do not strand a hidden panel if neither updating nor adding the icon works.
+pub unsafe fn refresh(h: HWND, icon: &mut Option<Tray>, on: bool) {
+    if icon.is_none() {
+        *icon = Tray::install(h);
+    }
+    if let Some(t) = icon {
+        t.update(on);
+    }
+    if !AVAILABLE.get() && !IsWindowVisible(h).as_bool() {
+        let _ = ShowWindow(h, SW_SHOWMINNOACTIVE);
     }
 }
 impl Drop for Tray {
@@ -63,8 +81,17 @@ unsafe fn restore(h: HWND) {
     let _ = SetForegroundWindow(h);
 }
 pub unsafe fn message(h: HWND, m: u32, w: WPARAM, l: LPARAM, on: bool) -> bool {
+    if m != 0 && m == TASKBAR_CREATED.get() {
+        AVAILABLE.set(false);
+        let _ = PostMessageW(h, REFRESH, WPARAM(0), LPARAM(0));
+        return true;
+    }
     if !AVAILABLE.get() {
         return false;
+    }
+    if m == WM_CLOSE {
+        let _ = ShowWindow(h, SW_MINIMIZE);
+        return true;
     }
     if m == WM_SIZE && w.0 as u32 == SIZE_MINIMIZED {
         let _ = ShowWindow(h, SW_HIDE);
@@ -88,7 +115,7 @@ pub unsafe fn message(h: HWND, m: u32, w: WPARAM, l: LPARAM, on: bool) -> bool {
                         w!("开启全局特效")
                     },
                 );
-                let _ = AppendMenuW(menu, MF_STRING, 3, w!("退出"));
+                let _ = AppendMenuW(menu, MF_STRING, 3, w!("退出 KeyBoom"));
                 let mut p = POINT::default();
                 let _ = GetCursorPos(&mut p);
                 let _ = SetForegroundWindow(h);

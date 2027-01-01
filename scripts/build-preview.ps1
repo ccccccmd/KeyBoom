@@ -1,16 +1,28 @@
 # Build a local Windows preview with the application icon. No release or upload.
-param([switch]$SkipBuild)
+param([switch]$SkipBuild, [switch]$Peak)
 $ErrorActionPreference='Stop'
 $project=Split-Path $PSScriptRoot -Parent
 Push-Location $project
 try {
+    $target = if ($Peak) { 'target' } else { 'target/global' }
     if(-not $SkipBuild){
         . .\scripts\env.ps1
-        cargo build --locked --release --target-dir target/global --bin keyboom-desktop
+        cargo build --locked --release --target-dir $target --bin keyboom-desktop
         if ($LASTEXITCODE){throw 'Build failed'}
     }
-    $bin='target/global/release/keyboom-desktop.exe'
-    $out='dist/KeyBoom-M2.1'
+    $bin=Join-Path $target 'release/keyboom-desktop.exe'
+    # Keep diagnostic builds out of previews, including when reusing a binary.
+    # Optimized flag comparisons may not keep literal command-line strings.
+    # Check a CSV header and output path even on machines without Node.js.
+    $binaryText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $bin).Path))
+    if ($binaryText.Contains('idle_s,idle_cpu_ms') -or $binaryText.Contains('measurements/') -or $binaryText.Contains('--lab-child')) {
+        throw 'Use the normal desktop build for local previews'
+    }
+    if (Get-Command node -ErrorAction SilentlyContinue) {
+        node scripts/check-offline.mjs $bin
+        if ($LASTEXITCODE) { throw 'The desktop privacy check failed' }
+    }
+    $out=if ($Peak) { 'dist/KeyBoom-M2.4' } else { 'dist/KeyBoom-M2.1' }
     New-Item -ItemType Directory -Force $out,'target/package' | Out-Null
     $exe=Join-Path $project 'target/package/KeyBoom.exe'
     Copy-Item -LiteralPath $bin -Destination $exe -Force

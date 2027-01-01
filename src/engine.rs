@@ -1,7 +1,7 @@
 use crate::{
-    fx::{Scene, Theme},
+    fx::{Peak, Scene, Theme},
     gpu::Gpu,
-    guard::Field,
+    guard::Foreground,
     input::{Hit, Input, DEMO},
 };
 use std::{
@@ -14,7 +14,7 @@ use std::{
 };
 use windows::Win32::{
     Foundation::HWND,
-    UI::WindowsAndMessaging::{ShowWindowAsync, SW_HIDE, SW_SHOWNOACTIVATE},
+    UI::WindowsAndMessaging::{IsWindowVisible, ShowWindowAsync, SW_HIDE, SW_SHOWNOACTIVATE},
 };
 
 const INTERVAL: Duration = Duration::from_millis(150);
@@ -42,8 +42,18 @@ impl Playback {
             input: Input::new(),
         }
     }
+    fn len(&self) -> usize {
+        if self.theme == Theme::Peak {
+            16
+        } else {
+            DEMO.len()
+        }
+    }
     fn due(&mut self, now: Instant) -> Option<(Event, Instant)> {
-        let key = *DEMO.get(self.next)?;
+        if self.next >= self.len() {
+            return None;
+        }
+        let key = DEMO[self.next % DEMO.len()];
         let offset = INTERVAL * self.next as u32;
         let due = self.start + offset;
         if now < due {
@@ -51,14 +61,18 @@ impl Playback {
         }
         let at = if self.next == 0 { self.trigger } else { due };
         self.next += 1;
-        let hit = self.input.tap(key, offset)?;
+        let mut hit = self.input.tap(key, offset)?;
+        if self.theme == Theme::Peak {
+            hit.from = None;
+            hit.burst = self.next == self.len();
+        }
         Some((
             Event {
                 hit,
                 at: now,
                 theme: self.theme,
                 epoch: self.epoch,
-                field: None,
+                foreground: None,
             },
             at,
         ))
@@ -71,7 +85,7 @@ struct Event {
     at: Instant,
     theme: Theme,
     epoch: u64,
-    field: Option<Field>,
+    foreground: Option<Foreground>,
 }
 
 impl Event {
@@ -109,6 +123,8 @@ enum Command {
     Enable,
     Release,
     CanvasIdle(Option<Duration>, bool),
+    #[cfg(feature = "diagnostics")]
+    PartialUpdates(bool),
     Sample(SyncSender<Stats>),
 }
 
@@ -121,13 +137,20 @@ impl Pipe {
     pub(crate) fn epoch(&self) -> u64 {
         self.epoch.load(Ordering::Acquire)
     }
-    pub(crate) fn guarded(&self, hit: Hit, at: Instant, theme: Theme, epoch: u64, field: Field) {
+    pub(crate) fn guarded(
+        &self,
+        hit: Hit,
+        at: Instant,
+        theme: Theme,
+        epoch: u64,
+        foreground: Foreground,
+    ) {
         let _ = self.tx.try_send(Command::Hit(Event {
             hit,
             at,
             theme,
             epoch,
-            field: Some(field),
+            foreground: Some(foreground),
         }));
     }
     pub fn play(&self, theme: Theme) -> bool {
@@ -138,6 +161,11 @@ impl Pipe {
                 self.epoch.load(Ordering::Acquire),
             ))
             .is_ok()
+    }
+    // A panel tap conveys timing only, independent of the key pressed.
+    pub fn tap_peak(&self) -> bool {
+        let now = Instant::now();
+        self.send(crate::guard::Rhythm::default().next(now), now, Theme::Peak)
     }
     pub fn resize(&self, w: u32, h: u32) -> bool {
         self.tx.try_send(Command::Resize(w, h)).is_ok()
@@ -150,7 +178,7 @@ impl Pipe {
                 at,
                 theme,
                 epoch,
-                field: None,
+                foreground: None,
             }))
             .is_ok()
     }
@@ -166,6 +194,10 @@ impl Pipe {
     }
     pub fn canvas_idle(&self, delay: Option<Duration>, trim: bool) -> bool {
         self.tx.send(Command::CanvasIdle(delay, trim)).is_ok()
+    }
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn partial_updates(&self, enabled: bool) -> bool {
+        self.tx.send(Command::PartialUpdates(enabled)).is_ok()
     }
     pub fn sample(&self) -> Option<Stats> {
         let (s, r) = mpsc::sync_channel(1);
@@ -208,7 +240,13 @@ impl Renderer {
         let mut park_at: Option<Instant> = None;
         let mut playback: Option<Playback> = None;
         let mut visible = false;
+        #[cfg(feature = "diagnostics")]
+        let mut partial = true;
+        #[cfg(not(feature = "diagnostics"))]
+        let partial = true;
         let mut scene = Scene::new();
+        let mut peak = Peak::default();
+        let mut hold_until: Option<Instant> = None;
         let mut stats = Stats::default();
         let mut active = Vec::<Event>::with_capacity(48);
         let mut pending = [None; 48];
@@ -222,7 +260,16 @@ impl Renderer {
             }
             // The deadline is set by a transparent clear, never by samples or resets.
             // After one timeout the renderer blocks indefinitely until a command.
-            let mut cmd = if active.is_empty() && !dirty && playback.is_none() {
+            let mut cmd = if let Some(until) = hold_until.take() {
+                match self
+                    .rx
+                    .recv_timeout(until.saturating_duration_since(Instant::now()))
+                {
+                    Ok(c) => Some(c),
+                    Err(RecvTimeoutError::Disconnected) => break,
+                    Err(RecvTimeoutError::Timeout) => None,
+                }
+            } else if active.is_empty() && !dirty && playback.is_none() {
                 if let Some(at) = park_at {
                     match self
                         .rx
@@ -232,6 +279,15 @@ impl Renderer {
                         Err(RecvTimeoutError::Disconnected) => break,
                         Err(RecvTimeoutError::Timeout) => {
                             park_at = None;
+                            if visible {
+                                unsafe {
+                                    let _ = ShowWindowAsync(window, SW_HIDE);
+                                }
+                                visible = false;
+                            }
+                            if park_after.is_none() {
+                                continue;
+                            }
                             if let Some(target) = gpu.as_mut() {
                                 let start = Instant::now();
                                 if target.park(trim).is_ok() {
@@ -266,6 +322,7 @@ impl Renderer {
                     Command::Play(theme, trigger, epoch) => {
                         if gpu.is_some() && epoch == self.epoch.load(Ordering::Acquire) {
                             active.clear();
+                            peak = Peak::default();
                             fresh = 0;
                             playback = Some(Playback::new(theme, trigger, epoch));
                         }
@@ -274,6 +331,7 @@ impl Renderer {
                         park_at = None;
                         if let Command::Resize(w, h) = msg {
                             desktop = Some((w, h));
+                            peak = Peak::default();
                             active.clear();
                             fresh = 0;
                             playback = None;
@@ -285,9 +343,13 @@ impl Renderer {
                             None => Gpu::new(window, 960, 540)?,
                         });
                         stats.init_us = init.elapsed().as_micros();
+                        if !partial {
+                            gpu.as_mut().unwrap().partial_updates(false);
+                        }
                         dirty = true;
                     }
                     Command::Release => {
+                        peak = Peak::default();
                         park_at = None;
                         gpu = None;
                         playback = None;
@@ -300,7 +362,15 @@ impl Renderer {
                         park_after = delay.filter(|_| desktop.is_some());
                         park_at = None;
                     }
+                    #[cfg(feature = "diagnostics")]
+                    Command::PartialUpdates(enabled) => {
+                        partial = enabled;
+                        if let Some(target) = &mut gpu {
+                            target.partial_updates(enabled);
+                        }
+                    }
                     Command::Reset => {
+                        peak = Peak::default();
                         playback = None;
                         active.clear();
                         fresh = 0;
@@ -320,6 +390,9 @@ impl Renderer {
                         if !event.valid_at(epoch, Instant::now()) || fresh == pending.len() {
                             stats.late += 1;
                             continue;
+                        }
+                        if event.theme == Theme::Peak {
+                            playback = None;
                         }
                         if active.len() == active.capacity() {
                             active.remove(0);
@@ -363,7 +436,7 @@ impl Renderer {
                 }
                 dirty = true;
             }
-            let Some(target) = &gpu else { continue };
+            let Some(target) = &mut gpu else { continue };
             let current = self.epoch.load(Ordering::Acquire);
             let now = Instant::now();
             let mut first = None;
@@ -387,33 +460,51 @@ impl Renderer {
                         fresh += 1;
                     }
                 }
-                if score.next == DEMO.len() || score.epoch != current {
+                if score.next == score.len() || score.epoch != current {
                     playback = None;
                 }
             }
-            active.retain(|e| {
-                e.epoch == current
-                    && now.duration_since(e.at)
-                        < Duration::from_millis(if e.hit.burst { 590 } else { 365 })
-            });
-            if active.is_empty() && !dirty {
-                continue;
-            }
             scene.strokes.clear();
             scene.overflow = 0;
-            for (index, event) in active.iter().rev().enumerate() {
-                // Preserve the latest hits. Under extreme input rates keep older
-                // cores but spend no more geometry on their trails or borders.
-                let compact = index >= 6 && active.len() > 10;
-                stats.reduced += compact as u64;
-                scene.hit(
-                    event.hit,
-                    now.duration_since(event.at).as_secs_f32() * 1000.,
-                    event.theme,
-                    compact,
-                )
+            if let Some(latest) = active.last().copied().filter(|e| e.theme == Theme::Peak) {
+                if latest.epoch == current {
+                    for event in &active[active.len().saturating_sub(fresh)..] {
+                        if event.epoch == current {
+                            peak.strike(event.at);
+                        }
+                    }
+                    // Only the current foreground window is needed for the held image.
+                    active.clear();
+                    active.push(latest);
+                    let hold = peak.frame(&mut scene, now);
+                    if playback.is_none() {
+                        hold_until = hold;
+                    }
+                }
+            } else {
+                active.retain(|e| {
+                    e.epoch == current
+                        && now.duration_since(e.at)
+                            < Duration::from_millis(if e.hit.burst { 590 } else { 365 })
+                });
+                if active.is_empty() && !dirty {
+                    continue;
+                }
+                for (index, event) in active.iter().rev().enumerate() {
+                    // Preserve the latest hits. Under extreme input rates keep older
+                    // cores but spend no more geometry on their trails or borders.
+                    let compact = index >= 6 && active.len() > 10;
+                    stats.reduced += compact as u64;
+                    scene.hit(
+                        event.hit,
+                        now.duration_since(event.at).as_secs_f32() * 1000.,
+                        event.theme,
+                        compact,
+                    )
+                }
             }
             if scene.strokes.is_empty() {
+                peak = Peak::default();
                 active.clear();
                 fresh = 0;
             }
@@ -426,10 +517,12 @@ impl Renderer {
             target.draw(&scene.strokes)?;
             if active
                 .iter()
-                .find_map(|e| e.field)
+                .find_map(|e| e.foreground)
                 .is_some_and(|f| !f.focused())
             {
                 active.clear();
+                peak = Peak::default();
+                hold_until = None;
                 fresh = 0;
                 target.draw(&[])?;
             }
@@ -437,16 +530,10 @@ impl Renderer {
                 dirty = true;
                 continue;
             }
-            if show_layer && !visible && !active.is_empty() {
-                unsafe {
-                    let _ = ShowWindowAsync(window, SW_SHOWNOACTIVATE);
-                }
-                visible = true;
-            }
             let before = Instant::now();
             target.present()?;
             stats.frames += 1;
-            if bench {
+            if cfg!(feature = "diagnostics") && bench {
                 let returned = Instant::now();
                 if let Some(t) = first {
                     stats
@@ -463,17 +550,28 @@ impl Renderer {
                 }
                 stats.merged += fresh.saturating_sub(1) as u64;
             }
+            // Never show an uninitialized swap chain. Recheck the epoch and
+            // focus after the potentially blocking Present on a hidden window.
+            if show_layer
+                && !active.is_empty()
+                && (!visible || (fresh != 0 && !unsafe { IsWindowVisible(window) }.as_bool()))
+                && self.epoch.load(Ordering::Acquire) == current
+                && active
+                    .iter()
+                    .filter_map(|e| e.foreground)
+                    .all(|f| f.focused())
+            {
+                visible = unsafe { ShowWindowAsync(window, SW_SHOWNOACTIVATE) }.as_bool();
+            }
             dirty = !active.is_empty();
             park_at = None;
             if !dirty {
                 stats.clears += 1;
-                if visible {
-                    unsafe {
-                        let _ = ShowWindowAsync(window, SW_HIDE);
-                    }
-                    visible = false;
-                }
-                park_at = park_after.map(|delay| Instant::now() + delay);
+                // Leave the fully transparent, click-through layer in place
+                // between bursts. One deadline also handles --keep-canvas.
+                park_at = park_after
+                    .or(visible.then_some(CANVAS_IDLE))
+                    .map(|delay| Instant::now() + delay);
             }
         }
         Ok(())
@@ -491,11 +589,20 @@ mod tests {
             at,
             theme: Theme::Storm,
             epoch: 7,
-            field: None,
+            foreground: None,
         };
         assert!(event.valid_at(7, at + Duration::from_millis(120)));
         assert!(!event.valid_at(7, at + Duration::from_micros(120001)));
         assert!(!event.valid_at(8, at + Duration::from_millis(1)));
+    }
+    #[test]
+    fn peak_preview_gives_sixteen_contacts_and_one_release() {
+        let mut p = Playback::new(Theme::Peak, Instant::now(), 1);
+        for i in 0..16 {
+            let (e, _) = p.due(p.start + INTERVAL * i).unwrap();
+            assert_eq!((e.hit.combo, e.hit.burst), (i + 1, i == 15));
+        }
+        assert!(p.due(p.start + Duration::from_secs(3)).is_none());
     }
     #[test]
     fn desktop_demo_triggers_once_per_deadline() {
